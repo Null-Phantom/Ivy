@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ivy.local/contracts/v1/schemas/voice-session.schema.json",
+  "title": "Ivy Voice Session Contract",
+  "description": "Voice pipeline state, locale, voice gender, and privacy capture status.",
+  "$defs": {
+    "VoiceSessionState": {
+      "type": "string",
+      "enum": [
+        "idle",
+        "wake_listening",
+        "listening",
+        "thinking",
+        "speaking",
+        "interrupted",
+        "muted",
+        "error"
+      ]
+    },
+    "VoiceGender": {
+      "type": "string",
+      "enum": ["female", "male"]
+    },
+    "VoiceProviderKind": {
+      "type": "string",
+      "enum": ["openai_realtime", "decoupled_stt_tts", "unconfigured"]
+    },
+    "VoiceSession": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "session_id",
+        "state",
+        "locale",
+        "voice_gender",
+        "provider",
+        "wake_word_enabled",
+        "wake_word_phrase",
+        "barge_in_supported",
+        "active_mic_capture",
+        "started_at",
+        "updated_at"
+      ],
+      "properties": {
+        "schema_version": { "$ref": "common.schema.json#/$defs/SchemaVersion" },
+        "session_id": { "$ref": "common.schema.json#/$defs/ContractId" },
+        "state": { "$ref": "#/$defs/VoiceSessionState" },
+        "locale": { "$ref": "common.schema.json#/$defs/LocaleCode" },
+        "voice_gender": { "$ref": "#/$defs/VoiceGender" },
+        "provider": { "$ref": "#/$defs/VoiceProviderKind" },
+        "wake_word_enabled": { "type": "boolean" },
+        "wake_word_phrase": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "barge_in_supported": { "type": "boolean" },
+        "active_mic_capture": { "type": "boolean" },
+        "started_at": { "$ref": "common.schema.json#/$defs/IsoTimestamp" },
+        "updated_at": { "$ref": "common.schema.json#/$defs/IsoTimestamp" }
+      }
+    }
+  },
+  "$ref": "#/$defs/VoiceSession"
+}

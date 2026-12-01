@@ -1,0 +1,15 @@
+[project]
+name = "ivy-contracts"
+version = "0.1.0"
+description = "Generated Pydantic v2 contracts for Ivy"
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2.10,<3.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["ivy_contracts"]

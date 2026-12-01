@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Minimal Phase 0 capability set for the main Ivy window.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

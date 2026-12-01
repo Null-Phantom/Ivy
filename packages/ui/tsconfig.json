@@ -1,0 +1,4 @@
+{
+  "extends": "@ivy/config/tsconfig/react",
+  "include": ["src/**/*.ts", "src/**/*.tsx", "vitest.config.ts"]
+}

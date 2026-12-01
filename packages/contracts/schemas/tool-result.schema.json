@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ivy.local/contracts/v1/schemas/tool-result.schema.json",
+  "title": "Ivy Tool Result Contract",
+  "description": "Typed execution outcome with mandatory postcondition verification status.",
+  "$defs": {
+    "ToolResultStatus": {
+      "type": "string",
+      "enum": [
+        "succeeded",
+        "failed",
+        "blocked_by_policy",
+        "awaiting_approval",
+        "cancelled",
+        "timed_out",
+        "uncertain"
+      ]
+    },
+    "VerificationStatus": {
+      "type": "string",
+      "enum": ["verified", "unverified", "verification_failed", "not_applicable"]
+    },
+    "ToolResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "call_id",
+        "task_id",
+        "status",
+        "verification",
+        "duration_ms",
+        "completed_at"
+      ],
+      "properties": {
+        "schema_version": { "$ref": "common.schema.json#/$defs/SchemaVersion" },
+        "call_id": { "$ref": "common.schema.json#/$defs/ContractId" },
+        "task_id": { "$ref": "common.schema.json#/$defs/ContractId" },
+        "status": { "$ref": "#/$defs/ToolResultStatus" },
+        "verification": { "$ref": "#/$defs/VerificationStatus" },
+        "verification_summary": {
+          "type": ["string", "null"],
+          "maxLength": 1000
+        },
+        "output": {
+          "type": ["object", "null"],
+          "additionalProperties": true
+        },
+        "error": {
+          "anyOf": [{ "$ref": "error.schema.json#/$defs/IvyError" }, { "type": "null" }]
+        },
+        "duration_ms": { "type": "integer", "minimum": 0 },
+        "completed_at": { "$ref": "common.schema.json#/$defs/IsoTimestamp" }
+      }
+    }
+  },
+  "$ref": "#/$defs/ToolResult"
+}

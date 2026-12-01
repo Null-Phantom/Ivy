@@ -1,0 +1,82 @@
+{
+  "Task": [
+    {
+      "case": "unknown_extra_field",
+      "payload": {
+        "schema_version": "1.0.0",
+        "task_id": "task_bad_1",
+        "status": "queued",
+        "priority": "normal",
+        "locale": "en-IN",
+        "prompt": "Hello",
+        "steps": [],
+        "created_at": "2026-12-01T10:00:00Z",
+        "updated_at": "2026-12-01T10:00:00Z",
+        "unexpected_field": true
+      }
+    },
+    {
+      "case": "wrong_schema_version",
+      "payload": {
+        "schema_version": "2.0.0",
+        "task_id": "task_bad_2",
+        "status": "queued",
+        "priority": "normal",
+        "locale": "en-IN",
+        "prompt": "Hello",
+        "steps": [],
+        "created_at": "2026-12-01T10:00:00Z",
+        "updated_at": "2026-12-01T10:00:00Z"
+      }
+    }
+  ],
+  "ToolCall": [
+    {
+      "case": "invalid_tool_name_shell_chars",
+      "payload": {
+        "schema_version": "1.0.0",
+        "call_id": "call_bad",
+        "task_id": "task_01",
+        "tool_name": "bash -c rm",
+        "target": "system_info",
+        "risk_level": "read_only",
+        "arguments": {},
+        "idempotency_key": "idem_12345678",
+        "requires_approval": false,
+        "timeout_ms": 1000,
+        "created_at": "2026-12-01T10:00:00Z"
+      }
+    },
+    {
+      "case": "timeout_below_minimum",
+      "payload": {
+        "schema_version": "1.0.0",
+        "call_id": "call_bad_2",
+        "task_id": "task_01",
+        "tool_name": "system.time",
+        "target": "system_info",
+        "risk_level": "read_only",
+        "arguments": {},
+        "idempotency_key": "idem_12345678",
+        "requires_approval": false,
+        "timeout_ms": 10,
+        "created_at": "2026-12-01T10:00:00Z"
+      }
+    }
+  ],
+  "AppEventEnvelope": [
+    {
+      "case": "unknown_event_discriminator",
+      "payload": {
+        "schema_version": "1.0.0",
+        "event_id": "evt_bad",
+        "sequence": 0,
+        "emitted_at": "2026-12-01T10:00:00Z",
+        "payload": {
+          "event_type": "shell.exec",
+          "cmd": "ls"
+        }
+      }
+    }
+  ]
+}

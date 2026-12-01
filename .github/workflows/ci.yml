@@ -1,0 +1,165 @@
+name: Ivy CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contracts-and-schemas:
+    name: Contracts & Schema Parity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Install Node dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Sync Python 3.12 runtime environment
+        working-directory: services/agent-runtime
+        run: uv sync --python 3.12 --frozen --extra dev
+
+      - name: Verify contracts generation and Zod/AJV tests
+        run: pnpm contracts:verify
+
+      - name: Verify Pydantic/JSON Schema parity tests
+        working-directory: services/agent-runtime
+        run: uv run --python 3.12 pytest tests/test_contracts_parity.py
+
+  frontend-lint-typecheck-test:
+    name: Frontend Lint, Typecheck & Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Check formatting
+        run: pnpm format:check
+
+      - name: Typecheck workspace
+        run: pnpm typecheck
+
+      - name: Run frontend tests
+        run: pnpm test
+
+      - name: Build desktop frontend bundle
+        run: pnpm build
+
+  python-lint-typecheck-test:
+    name: Python Runtime (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: services/agent-runtime
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Sync Python 3.12 environment
+        run: uv sync --python 3.12 --frozen --extra dev
+
+      - name: Ruff lint
+        run: uv run --python 3.12 ruff check .
+
+      - name: Ruff format check
+        run: uv run --python 3.12 ruff format --check .
+
+      - name: Mypy strict typecheck
+        run: uv run --python 3.12 mypy ivy tests
+
+      - name: Pytest suite
+        run: uv run --python 3.12 pytest
+
+  rust-fmt-clippy-test:
+    name: Rust Desktop (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "apps/desktop/src-tauri -> target"
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Sync Python 3.12 sidecar environment for integration tests
+        working-directory: services/agent-runtime
+        run: uv sync --python 3.12 --frozen
+
+      - name: Install Node dependencies and build frontend assets for Tauri context
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Rust formatting check
+        working-directory: apps/desktop/src-tauri
+        run: cargo fmt --check
+
+      - name: Clippy strict lint
+        working-directory: apps/desktop/src-tauri
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Cargo tests
+        working-directory: apps/desktop/src-tauri
+        run: cargo test

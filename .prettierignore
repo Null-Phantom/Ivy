@@ -1,0 +1,10 @@
+node_modules
+dist
+target
+.venv
+__pycache__
+uv.lock
+pnpm-lock.yaml
+packages/contracts/generated
+apps/desktop/src-tauri/gen
+apps/desktop/src-tauri/binaries

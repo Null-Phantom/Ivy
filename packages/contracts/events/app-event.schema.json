@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ivy.local/contracts/v1/events/app-event.schema.json",
+  "title": "Ivy Application Event Envelope",
+  "description": "Versioned event bus envelope streamed from runtime to desktop UI.",
+  "$defs": {
+    "EmergencyStopSource": {
+      "type": "string",
+      "enum": ["user", "system"]
+    },
+    "TaskUpdatedEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event_type", "task"],
+      "properties": {
+        "event_type": { "type": "string", "const": "task.updated" },
+        "task": { "$ref": "../schemas/task.schema.json#/$defs/Task" }
+      }
+    },
+    "ToolCallRequestedEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event_type", "tool_call"],
+      "properties": {
+        "event_type": { "type": "string", "const": "tool.call_requested" },
+        "tool_call": { "$ref": "../schemas/tool-call.schema.json#/$defs/ToolCall" }
+      }
+    },
+    "ToolResultRecordedEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event_type", "tool_result"],
+      "properties": {
+        "event_type": { "type": "string", "const": "tool.result_recorded" },
+        "tool_result": { "$ref": "../schemas/tool-result.schema.json#/$defs/ToolResult" }
+      }
+    },
+    "ApprovalRequestedEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event_type", "approval"],
+      "properties": {
+        "event_type": { "type": "string", "const": "approval.requested" },
+        "approval": { "$ref": "../schemas/approval.schema.json#/$defs/ApprovalRequest" }
+      }
+    },
+    "ApprovalDecidedEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event_type", "decision"],
+      "properties": {
+        "event_type": { "type": "string", "const": "approval.decided" },
+        "decision": { "$ref": "../schemas/approval.schema.json#/$defs/ApprovalDecision" }
+      }
+    },
+    "PermissionSnapshotEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event_type", "snapshot"],
+      "properties": {
+        "event_type": { "type": "string", "const": "permission.snapshot" },
+        "snapshot": { "$ref": "../schemas/permission.schema.json#/$defs/PermissionSnapshot" }
+      }
+    },
+    "VoiceSessionUpdatedEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event_type", "session"],
+      "properties": {
+        "event_type": { "type": "string", "const": "voice.session_updated" },
+        "session": { "$ref": "../schemas/voice-session.schema.json#/$defs/VoiceSession" }
+      }
+    },
+    "EmergencyStopTriggeredEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event_type", "reason", "triggered_by"],
+      "properties": {
+        "event_type": { "type": "string", "const": "security.emergency_stop" },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "triggered_by": { "$ref": "#/$defs/EmergencyStopSource" }
+      }
+    },
+    "RuntimeErrorEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event_type", "error"],
+      "properties": {
+        "event_type": { "type": "string", "const": "runtime.error" },
+        "error": { "$ref": "../schemas/error.schema.json#/$defs/IvyError" }
+      }
+    },
+    "AppEventPayload": {
+      "oneOf": [
+        { "$ref": "#/$defs/TaskUpdatedEvent" },
+        { "$ref": "#/$defs/ToolCallRequestedEvent" },
+        { "$ref": "#/$defs/ToolResultRecordedEvent" },
+        { "$ref": "#/$defs/ApprovalRequestedEvent" },
+        { "$ref": "#/$defs/ApprovalDecidedEvent" },
+        { "$ref": "#/$defs/PermissionSnapshotEvent" },
+        { "$ref": "#/$defs/VoiceSessionUpdatedEvent" },
+        { "$ref": "#/$defs/EmergencyStopTriggeredEvent" },
+        { "$ref": "#/$defs/RuntimeErrorEvent" }
+      ],
+      "discriminator": {
+        "propertyName": "event_type"
+      }
+    },
+    "AppEventEnvelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "event_id", "sequence", "emitted_at", "payload"],
+      "properties": {
+        "schema_version": { "$ref": "../schemas/common.schema.json#/$defs/SchemaVersion" },
+        "event_id": { "$ref": "../schemas/common.schema.json#/$defs/ContractId" },
+        "sequence": { "type": "integer", "minimum": 0 },
+        "correlation_id": {
+          "anyOf": [
+            { "$ref": "../schemas/common.schema.json#/$defs/ContractId" },
+            { "type": "null" }
+          ]
+        },
+        "emitted_at": { "$ref": "../schemas/common.schema.json#/$defs/IsoTimestamp" },
+        "payload": { "$ref": "#/$defs/AppEventPayload" }
+      }
+    }
+  },
+  "$ref": "#/$defs/AppEventEnvelope"
+}

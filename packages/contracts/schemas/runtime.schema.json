@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ivy.local/contracts/v1/schemas/runtime.schema.json",
+  "title": "Ivy Runtime Health and Capabilities Contracts",
+  "description": "Versioned contracts for localhost runtime health, capabilities, and provider configuration status.",
+  "$defs": {
+    "RuntimeHealthState": {
+      "type": "string",
+      "enum": ["starting", "ok", "degraded", "stopping", "stopped"]
+    },
+    "ProviderId": {
+      "type": "string",
+      "enum": ["openai", "elevenlabs", "deepgram"]
+    },
+    "CredentialSource": {
+      "type": "string",
+      "enum": ["keychain", "env", "unconfigured"]
+    },
+    "ProviderConfigStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "configured", "source", "updated_at"],
+      "properties": {
+        "provider": { "$ref": "#/$defs/ProviderId" },
+        "configured": { "type": "boolean" },
+        "source": { "$ref": "#/$defs/CredentialSource" },
+        "updated_at": { "$ref": "common.schema.json#/$defs/IsoTimestamp" }
+      }
+    },
+    "RuntimeHealth": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "status",
+        "service",
+        "version",
+        "python_version",
+        "host_bound",
+        "port",
+        "uptime_ms",
+        "emergency_stop_active",
+        "checked_at"
+      ],
+      "properties": {
+        "schema_version": { "$ref": "common.schema.json#/$defs/SchemaVersion" },
+        "status": { "$ref": "#/$defs/RuntimeHealthState" },
+        "service": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "version": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "python_version": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "host_bound": { "type": "string", "const": "127.0.0.1" },
+        "port": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "uptime_ms": { "type": "integer", "minimum": 0 },
+        "emergency_stop_active": { "type": "boolean" },
+        "checked_at": { "$ref": "common.schema.json#/$defs/IsoTimestamp" }
+      }
+    },
+    "RuntimeCapabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "phase",
+        "ai_planner_enabled",
+        "voice_pipeline_enabled",
+        "browser_automation_enabled",
+        "desktop_automation_enabled",
+        "supported_locales",
+        "providers",
+        "captured_at"
+      ],
+      "properties": {
+        "schema_version": { "$ref": "common.schema.json#/$defs/SchemaVersion" },
+        "phase": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "ai_planner_enabled": { "type": "boolean" },
+        "voice_pipeline_enabled": { "type": "boolean" },
+        "browser_automation_enabled": { "type": "boolean" },
+        "desktop_automation_enabled": { "type": "boolean" },
+        "supported_locales": {
+          "type": "array",
+          "items": { "$ref": "common.schema.json#/$defs/LocaleCode" }
+        },
+        "providers": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ProviderConfigStatus" }
+        },
+        "captured_at": { "$ref": "common.schema.json#/$defs/IsoTimestamp" }
+      }
+    }
+  },
+  "$ref": "#/$defs/RuntimeHealth"
+}

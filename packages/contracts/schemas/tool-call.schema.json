@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ivy.local/contracts/v1/schemas/tool-call.schema.json",
+  "title": "Ivy Tool Call Contract",
+  "description": "Typed, policy-checked tool invocation intent (never arbitrary shell execution).",
+  "$defs": {
+    "ToolRiskLevel": {
+      "type": "string",
+      "enum": ["read_only", "local_reversible", "external_sensitive", "destructive"]
+    },
+    "ToolTarget": {
+      "type": "string",
+      "enum": ["browser", "desktop_ui", "filesystem", "application", "memory", "system_info"]
+    },
+    "ToolCall": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "call_id",
+        "task_id",
+        "tool_name",
+        "target",
+        "risk_level",
+        "arguments",
+        "idempotency_key",
+        "requires_approval",
+        "timeout_ms",
+        "created_at"
+      ],
+      "properties": {
+        "schema_version": { "$ref": "common.schema.json#/$defs/SchemaVersion" },
+        "call_id": { "$ref": "common.schema.json#/$defs/ContractId" },
+        "task_id": { "$ref": "common.schema.json#/$defs/ContractId" },
+        "tool_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9_.]*$"
+        },
+        "target": { "$ref": "#/$defs/ToolTarget" },
+        "risk_level": { "$ref": "#/$defs/ToolRiskLevel" },
+        "arguments": { "$ref": "common.schema.json#/$defs/JsonMap" },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9._:-]+$"
+        },
+        "requires_approval": { "type": "boolean" },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 300000
+        },
+        "created_at": { "$ref": "common.schema.json#/$defs/IsoTimestamp" }
+      }
+    }
+  },
+  "$ref": "#/$defs/ToolCall"
+}

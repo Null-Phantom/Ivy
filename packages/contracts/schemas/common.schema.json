@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ivy.local/contracts/v1/schemas/common.schema.json",
+  "title": "Ivy Common Contract Primitives",
+  "description": "Shared versioned primitive definitions used across all Ivy contracts.",
+  "$defs": {
+    "SchemaVersion": {
+      "type": "string",
+      "const": "1.0.0",
+      "description": "Semantic version of the v1 contract envelope."
+    },
+    "ContractId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-zA-Z0-9._:-]+$",
+      "description": "Deterministic or UUID-based opaque identifier."
+    },
+    "IsoTimestamp": {
+      "type": "string",
+      "format": "date-time",
+      "description": "RFC 3339 / ISO 8601 UTC timestamp."
+    },
+    "LocaleCode": {
+      "type": "string",
+      "enum": ["en-IN", "en-US", "hi-IN", "hi-Latn"],
+      "description": "Supported conversation locale (English, Hindi, Hinglish)."
+    },
+    "JsonMap": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "Structured key-value JSON map."
+    }
+  }
+}

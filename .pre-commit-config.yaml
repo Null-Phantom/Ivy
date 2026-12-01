@@ -1,0 +1,40 @@
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: check-yaml
+      - id: check-json
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: detect-private-key
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+      - id: check-added-large-files
+        args: ["--maxkb=1024"]
+
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.24.2
+    hooks:
+      - id: gitleaks
+
+  - repo: local
+    hooks:
+      - id: contracts-verify
+        name: Verify generated contracts match JSON Schemas
+        entry: pnpm contracts:verify
+        language: system
+        pass_filenames: false
+
+      - id: ruff-check
+        name: Python Ruff check
+        entry: uv run --directory services/agent-runtime --python 3.12 ruff check .
+        language: system
+        types: [python]
+        pass_filenames: false
+
+      - id: rust-fmt
+        name: Rust fmt check
+        entry: cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml --check
+        language: system
+        types: [rust]
+        pass_filenames: false

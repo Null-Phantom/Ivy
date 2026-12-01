@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ivy.local/contracts/v1/schemas/task.schema.json",
+  "title": "Ivy Task Contracts",
+  "description": "Task lifecycle, planning steps, and creation requests.",
+  "$defs": {
+    "TaskStatus": {
+      "type": "string",
+      "enum": [
+        "queued",
+        "planning",
+        "awaiting_approval",
+        "executing",
+        "verifying",
+        "completed",
+        "failed",
+        "cancelling",
+        "cancelled"
+      ]
+    },
+    "TaskPriority": {
+      "type": "string",
+      "enum": ["low", "normal", "high", "urgent"]
+    },
+    "TaskStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["step_id", "title", "status", "verification"],
+      "properties": {
+        "step_id": { "$ref": "common.schema.json#/$defs/ContractId" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "status": { "$ref": "#/$defs/TaskStatus" },
+        "tool_call_id": {
+          "anyOf": [{ "$ref": "common.schema.json#/$defs/ContractId" }, { "type": "null" }]
+        },
+        "verification": { "$ref": "tool-result.schema.json#/$defs/VerificationStatus" }
+      }
+    },
+    "CreateTaskRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "prompt", "locale", "priority"],
+      "properties": {
+        "schema_version": { "$ref": "common.schema.json#/$defs/SchemaVersion" },
+        "prompt": { "type": "string", "minLength": 1, "maxLength": 8000 },
+        "locale": { "$ref": "common.schema.json#/$defs/LocaleCode" },
+        "priority": { "$ref": "#/$defs/TaskPriority" },
+        "session_id": {
+          "anyOf": [{ "$ref": "common.schema.json#/$defs/ContractId" }, { "type": "null" }]
+        }
+      }
+    },
+    "Task": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "task_id",
+        "status",
+        "priority",
+        "locale",
+        "prompt",
+        "steps",
+        "created_at",
+        "updated_at"
+      ],
+      "properties": {
+        "schema_version": { "$ref": "common.schema.json#/$defs/SchemaVersion" },
+        "task_id": { "$ref": "common.schema.json#/$defs/ContractId" },
+        "status": { "$ref": "#/$defs/TaskStatus" },
+        "priority": { "$ref": "#/$defs/TaskPriority" },
+        "locale": { "$ref": "common.schema.json#/$defs/LocaleCode" },
+        "prompt": { "type": "string", "minLength": 1, "maxLength": 8000 },
+        "steps": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/TaskStep" }
+        },
+        "result_summary": { "type": ["string", "null"], "maxLength": 4000 },
+        "error": {
+          "anyOf": [{ "$ref": "error.schema.json#/$defs/IvyError" }, { "type": "null" }]
+        },
+        "created_at": { "$ref": "common.schema.json#/$defs/IsoTimestamp" },
+        "updated_at": { "$ref": "common.schema.json#/$defs/IsoTimestamp" }
+      }
+    }
+  },
+  "$ref": "#/$defs/Task"
+}

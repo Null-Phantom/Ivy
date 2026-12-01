@@ -1,0 +1,32 @@
+{
+  "name": "ivy-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@10.28.1",
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "contracts:generate": "pnpm --filter @ivy/contracts generate",
+    "contracts:verify": "pnpm --filter @ivy/contracts verify",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "build": "pnpm --filter @ivy/desktop build",
+    "desktop:dev": "pnpm --filter @ivy/desktop tauri dev",
+    "desktop:build": "pnpm --filter @ivy/desktop tauri build"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "25.5.0",
+    "eslint": "10.16.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "eslint-plugin-react-refresh": "0.5.8",
+    "prettier": "3.10.1",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.74.0"
+  }
+}

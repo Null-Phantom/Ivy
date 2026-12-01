@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ivy.local/contracts/v1/schemas/error.schema.json",
+  "title": "Ivy Error Contract",
+  "description": "Structured, non-swallowed error representation shared across Rust, Python, and UI.",
+  "$defs": {
+    "ErrorSeverity": {
+      "type": "string",
+      "enum": ["info", "warning", "error", "critical"]
+    },
+    "ErrorCode": {
+      "type": "string",
+      "enum": [
+        "validation_error",
+        "unauthorized_ipc",
+        "permission_denied",
+        "approval_required",
+        "approval_denied",
+        "policy_blocked",
+        "tool_timeout",
+        "tool_execution_failed",
+        "verification_failed",
+        "uncertain_side_effect",
+        "cancelled",
+        "emergency_stop",
+        "provider_unavailable",
+        "internal_error"
+      ]
+    },
+    "IvyError": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "code", "severity", "message", "retryable", "timestamp"],
+      "properties": {
+        "schema_version": { "$ref": "common.schema.json#/$defs/SchemaVersion" },
+        "code": { "$ref": "#/$defs/ErrorCode" },
+        "severity": { "$ref": "#/$defs/ErrorSeverity" },
+        "message": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "retryable": { "type": "boolean" },
+        "correlation_id": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "details": {
+          "type": ["object", "null"],
+          "additionalProperties": true
+        },
+        "timestamp": { "$ref": "common.schema.json#/$defs/IsoTimestamp" }
+      }
+    }
+  },
+  "$ref": "#/$defs/IvyError"
+}

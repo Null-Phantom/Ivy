@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ivy.local/contracts/v1/schemas/approval.schema.json",
+  "title": "Ivy Approval Contracts",
+  "description": "Explicit user confirmation contracts for sensitive or irreversible actions.",
+  "$defs": {
+    "ApprovalOutcome": {
+      "type": "string",
+      "enum": ["approved", "denied", "expired", "cancelled"]
+    },
+    "ApprovalDecider": {
+      "type": "string",
+      "enum": ["user", "system_timeout", "emergency_stop"]
+    },
+    "ApprovalRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "approval_id",
+        "task_id",
+        "call_id",
+        "tool_name",
+        "risk_level",
+        "action_summary",
+        "affected_targets",
+        "idempotency_key",
+        "requested_at",
+        "expires_at"
+      ],
+      "properties": {
+        "schema_version": { "$ref": "common.schema.json#/$defs/SchemaVersion" },
+        "approval_id": { "$ref": "common.schema.json#/$defs/ContractId" },
+        "task_id": { "$ref": "common.schema.json#/$defs/ContractId" },
+        "call_id": { "$ref": "common.schema.json#/$defs/ContractId" },
+        "tool_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9_.]*$"
+        },
+        "risk_level": { "$ref": "tool-call.schema.json#/$defs/ToolRiskLevel" },
+        "action_summary": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "affected_targets": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "maxLength": 500 }
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9._:-]+$"
+        },
+        "requested_at": { "$ref": "common.schema.json#/$defs/IsoTimestamp" },
+        "expires_at": { "$ref": "common.schema.json#/$defs/IsoTimestamp" }
+      }
+    },
+    "ApprovalDecision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "approval_id", "outcome", "decided_by", "decided_at"],
+      "properties": {
+        "schema_version": { "$ref": "common.schema.json#/$defs/SchemaVersion" },
+        "approval_id": { "$ref": "common.schema.json#/$defs/ContractId" },
+        "outcome": { "$ref": "#/$defs/ApprovalOutcome" },
+        "decided_by": { "$ref": "#/$defs/ApprovalDecider" },
+        "reason": { "type": ["string", "null"], "maxLength": 500 },
+        "decided_at": { "$ref": "common.schema.json#/$defs/IsoTimestamp" }
+      }
+    }
+  },
+  "$ref": "#/$defs/ApprovalRequest"
+}
