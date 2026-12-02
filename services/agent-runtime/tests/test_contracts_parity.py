@@ -14,6 +14,8 @@ from ivy_contracts import (
     AudioDeviceInfo,
     CreateTaskRequest,
     IvyError,
+    MemoryEntry,
+    MemorySettings,
     PermissionSnapshot,
     RuntimeCapabilities,
     RuntimeHealth,
@@ -114,6 +116,14 @@ MODELS: dict[str, tuple[type[BaseModel], str]] = {
     "ToolSpecSummary": (
         ToolSpecSummary,
         "https://ivy.local/contracts/v1/schemas/automation.schema.json#/$defs/ToolSpecSummary",
+    ),
+    "MemoryEntry": (
+        MemoryEntry,
+        "https://ivy.local/contracts/v1/schemas/memory.schema.json#/$defs/MemoryEntry",
+    ),
+    "MemorySettings": (
+        MemorySettings,
+        "https://ivy.local/contracts/v1/schemas/memory.schema.json#/$defs/MemorySettings",
     ),
 }
 

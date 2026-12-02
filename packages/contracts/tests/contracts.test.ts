@@ -11,6 +11,8 @@ import {
   AudioDeviceInfoSchema,
   CreateTaskRequestSchema,
   IvyErrorSchema,
+  MemoryEntrySchema,
+  MemorySettingsSchema,
   PermissionSnapshotSchema,
   RuntimeCapabilitiesSchema,
   RuntimeHealthSchema,
@@ -60,6 +62,8 @@ const zodSchemas = {
   UiElementNode: UiElementNodeSchema,
   ScreenCaptureFrame: ScreenCaptureFrameSchema,
   ToolSpecSummary: ToolSpecSummarySchema,
+  MemoryEntry: MemoryEntrySchema,
+  MemorySettings: MemorySettingsSchema,
 } as const;
 
 const schemaUrls: Record<keyof typeof zodSchemas, string> = {
@@ -97,6 +101,8 @@ const schemaUrls: Record<keyof typeof zodSchemas, string> = {
     "https://ivy.local/contracts/v1/schemas/automation.schema.json#/$defs/ScreenCaptureFrame",
   ToolSpecSummary:
     "https://ivy.local/contracts/v1/schemas/automation.schema.json#/$defs/ToolSpecSummary",
+  MemoryEntry: "https://ivy.local/contracts/v1/schemas/memory.schema.json#/$defs/MemoryEntry",
+  MemorySettings: "https://ivy.local/contracts/v1/schemas/memory.schema.json#/$defs/MemorySettings",
 };
 
 function createAjvValidator(): Ajv2020 {

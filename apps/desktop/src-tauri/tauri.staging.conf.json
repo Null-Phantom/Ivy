@@ -1,0 +1,10 @@
+{
+  "productName": "Ivy Staging",
+  "identifier": "ai.ivy.desktop.staging",
+  "build": {
+    "beforeBuildCommand": "pnpm build:staging"
+  },
+  "bundle": {
+    "externalBin": ["binaries/agent-runtime"]
+  }
+}

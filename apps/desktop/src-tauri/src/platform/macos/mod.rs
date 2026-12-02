@@ -65,13 +65,14 @@ extern "C" {
     fn CGPreflightScreenCaptureAccess() -> bool;
 }
 
-const MACOS_ALLOWED_APPS: [(&str, &str); 6] = [
+const MACOS_ALLOWED_APPS: [(&str, &str); 7] = [
     ("calculator", "Calculator"),
     ("notes", "Notes"),
     ("textedit", "TextEdit"),
     ("calendar", "Calendar"),
     ("safari", "Safari"),
     ("finder", "Finder"),
+    ("chrome", "Google Chrome"),
 ];
 
 struct OwnedCfType(CFTypeRef);

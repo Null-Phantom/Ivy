@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>LSMinimumSystemVersion</key>
+  <string>13.0</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Ivy uses the microphone only when push-to-talk or user-enabled wake-word listening is active.</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>Ivy processes spoken instructions when voice interaction is initiated by the user.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Ivy requests Automation access to launch or coordinate user-approved desktop applications.</string>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>Ivy requests Screen Recording access only when visual screen verification is explicitly enabled by the user.</string>
+</dict>
+</plist>

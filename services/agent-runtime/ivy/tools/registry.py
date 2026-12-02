@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
 from ivy_contracts import (
@@ -15,6 +16,7 @@ from ivy_contracts import (
     ErrorCode,
     ErrorSeverity,
     IvyError,
+    MemoryCategory,
     PermissionScope,
     PermissionSnapshot,
     ToolCall,
@@ -31,10 +33,19 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ivy.core.errors import IvyRuntimeException
 from ivy.events.bus import AppEventBus
-from ivy.policies.engine import PolicyEngine
+from ivy.policies.engine import PolicyEngine, compute_payload_hash
 from ivy.tools.browser import PlaywrightBrowserManager
 from ivy.tools.desktop_client import DesktopHostAdapter
 from ivy.tools.filesystem import ScopedFilesystemAdapter
+from ivy.tools.messaging import LocalSandboxMessagingAdapter, MessagingAdapter
+
+if TYPE_CHECKING:
+    from ivy.memory.manager import MemoryManager
+    from ivy.persistence.sqlite import SqliteDatabase
+
+_CURRENT_IDEMPOTENCY_KEY: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "ivy_current_idempotency_key", default=""
+)
 
 _ToolExecutionTuple = tuple[dict[str, Any], VerificationStatus, str]
 _ToolHandler = Callable[[BaseModel], Awaitable[_ToolExecutionTuple]]
@@ -168,6 +179,57 @@ class _FsReadFileArgs(BaseModel):
     max_bytes: int = Field(default=32_768, ge=1, le=262_144)
 
 
+class _FsWriteFileArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    relative_path: str = Field(min_length=1, max_length=512)
+    content: str = Field(max_length=262_144)
+    overwrite: bool = True
+
+
+class _FsDeleteFileArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    relative_path: str = Field(min_length=1, max_length=512)
+
+
+class _PrepareMessageArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    recipient: str = Field(min_length=1, max_length=256)
+    body: str = Field(min_length=1, max_length=4000)
+    channel: str = Field(default="message", min_length=1, max_length=32)
+
+
+class _SendMessageArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    recipient: str = Field(min_length=1, max_length=256)
+    body: str = Field(min_length=1, max_length=4000)
+
+
+class _SendEmailArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    recipient: str = Field(min_length=1, max_length=256)
+    subject: str = Field(min_length=1, max_length=256)
+    body: str = Field(min_length=1, max_length=8000)
+
+
+class _ModifyPreferenceArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    key: str = Field(min_length=1, max_length=128)
+    value: str = Field(min_length=1, max_length=1000)
+
+
+class _SubmitTransactionArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    recipient: str = Field(min_length=1, max_length=256)
+    amount: float = Field(gt=0)
+    currency: str = Field(default="INR", min_length=3, max_length=8)
+
+
+class _PrivilegedAdminArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: str = Field(min_length=1, max_length=128)
+    target: str = Field(min_length=1, max_length=256)
+
+
 class _GenericToolOutput(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -218,12 +280,18 @@ class ToolRegistry:
         desktop: DesktopHostAdapter,
         browser: PlaywrightBrowserManager,
         filesystem: ScopedFilesystemAdapter,
+        messaging: MessagingAdapter | None = None,
+        memory_manager: MemoryManager | None = None,
+        db: SqliteDatabase | None = None,
     ) -> None:
         self._policy = policy_engine
         self._event_bus = event_bus
         self._desktop = desktop
         self._browser = browser
         self._filesystem = filesystem
+        self._messaging: MessagingAdapter = messaging or LocalSandboxMessagingAdapter()
+        self._memory = memory_manager
+        self._db = db
         self._tools: dict[str, RegisteredTool] = {}
         self._idempotency_cache: dict[tuple[str, str], ToolResult] = {}
         self._register_builtin_tools()
@@ -249,6 +317,7 @@ class ToolRegistry:
         permissions: PermissionSnapshot,
         task_id: str | None = None,
         approval_granted: bool = False,
+        approved_payload_hash: str | None = None,
         idempotency_key: str | None = None,
         timeout_ms: int | None = None,
     ) -> tuple[ToolCall, ToolResult]:
@@ -270,45 +339,79 @@ class ToolRegistry:
             )
 
         effective_timeout_ms = timeout_ms or spec.default_timeout_ms
+        dynamic_risk = spec.risk_level
+        dynamic_requires_approval = spec.requires_approval
+        if spec.tool_name == "browser.fill_form":
+            has_submit = bool(arguments.get("submit_button_name"))
+            dynamic_risk = (
+                ToolRiskLevel.EXTERNAL_SENSITIVE if has_submit else ToolRiskLevel.LOCAL_REVERSIBLE
+            )
+            dynamic_requires_approval = has_submit
+
         tool_call = ToolCall(
             schema_version=SCHEMA_VERSION,
             call_id=call_id,
             task_id=resolved_task_id,
             tool_name=spec.tool_name,
             target=spec.target,
-            risk_level=spec.risk_level,
+            risk_level=dynamic_risk,
             arguments=arguments,
             idempotency_key=resolved_key,
-            requires_approval=spec.requires_approval,
+            requires_approval=dynamic_requires_approval,
             timeout_ms=effective_timeout_ms,
             created_at=datetime.now(UTC),
         )
 
         # Deduplicate external/destructive calls sharing an explicit idempotency key.
         cache_key = (spec.tool_name, resolved_key)
-        is_side_effecting = spec.risk_level in (
+        is_side_effecting = dynamic_risk in (
             ToolRiskLevel.EXTERNAL_SENSITIVE,
             ToolRiskLevel.DESTRUCTIVE,
         )
-        if (
-            is_side_effecting
-            and idempotency_key is not None
-            and cache_key in self._idempotency_cache
-        ):
-            cached = self._idempotency_cache[cache_key]
-            if cached.status == ToolResultStatus.SUCCEEDED:
-                return tool_call, cached
+        if is_side_effecting and idempotency_key is not None:
+            cached = self._idempotency_cache.get(cache_key)
+            if cached is None and self._db is not None:
+                ledger = await self._db.get_idempotency_record(resolved_key)
+                if ledger is not None and ledger.result_json is not None:
+                    cached = ToolResult.model_validate_json(ledger.result_json)
+                    self._idempotency_cache[cache_key] = cached
+            if cached is not None:
+                if cached.status == ToolResultStatus.SUCCEEDED:
+                    return tool_call, cached
+                if cached.status == ToolResultStatus.UNCERTAIN:
+                    uncertain_res = self._error_result(
+                        call_id=call_id,
+                        task_id=resolved_task_id,
+                        status=ToolResultStatus.UNCERTAIN,
+                        verification=VerificationStatus.UNVERIFIED,
+                        code=ErrorCode.ACTION_UNCERTAIN,
+                        message=(
+                            "ACTION_UNCERTAIN: Prior execution with this idempotency key timed "
+                            "out or has unverified outcome; user confirmation is required before "
+                            "retrying."
+                        ),
+                        duration_ms=int((time.monotonic() - started) * 1000),
+                    )
+                    return tool_call, uncertain_res
 
         await self._event_bus.publish(
             ToolCallRequestedEvent(event_type="tool.call_requested", tool_call=tool_call),
             correlation_id=resolved_task_id,
         )
 
+        payload_hash = compute_payload_hash(
+            tool_name=tool_call.tool_name,
+            target=tool_call.target,
+            arguments=tool_call.arguments,
+            idempotency_key=tool_call.idempotency_key,
+        )
         decision = self._policy.evaluate(
             tool_call,
             permissions,
             required_permissions=spec.required_permissions,
             approval_granted=approval_granted,
+            expected_payload_hash=payload_hash,
+            approved_payload_hash=approved_payload_hash,
         )
         if decision.decision == "deny":
             res = self._error_result(
@@ -331,7 +434,7 @@ class ToolRegistry:
                 status=ToolResultStatus.AWAITING_APPROVAL,
                 verification=VerificationStatus.UNVERIFIED,
                 verification_summary=decision.reason,
-                output=None,
+                output={"payload_hash": payload_hash, "risk_tier": decision.risk_tier.value},
                 error=IvyError(
                     schema_version=SCHEMA_VERSION,
                     code=ErrorCode.APPROVAL_REQUIRED,
@@ -362,21 +465,42 @@ class ToolRegistry:
             await self._record_result(res, resolved_task_id)
             return tool_call, res
 
-        res = await self._run_handler(
-            spec=spec,
-            validated_args=validated_args,
-            call_id=call_id,
-            task_id=resolved_task_id,
-            timeout_ms=effective_timeout_ms,
-            started=started,
-        )
+        if is_side_effecting and idempotency_key is not None and self._db is not None:
+            await self._db.upsert_idempotency_record(
+                idempotency_key=resolved_key,
+                tool_name=spec.tool_name,
+                payload_hash=payload_hash,
+                task_id=resolved_task_id,
+                status="pending",
+                result=None,
+            )
 
-        if (
-            is_side_effecting
-            and idempotency_key is not None
-            and res.status == ToolResultStatus.SUCCEEDED
-        ):
-            self._idempotency_cache[cache_key] = res
+        token = _CURRENT_IDEMPOTENCY_KEY.set(resolved_key)
+        try:
+            res = await self._run_handler(
+                spec=spec,
+                validated_args=validated_args,
+                call_id=call_id,
+                task_id=resolved_task_id,
+                timeout_ms=effective_timeout_ms,
+                started=started,
+                is_side_effecting=is_side_effecting,
+            )
+        finally:
+            _CURRENT_IDEMPOTENCY_KEY.reset(token)
+
+        if is_side_effecting and idempotency_key is not None:
+            if res.status in (ToolResultStatus.SUCCEEDED, ToolResultStatus.UNCERTAIN):
+                self._idempotency_cache[cache_key] = res
+            if self._db is not None:
+                await self._db.upsert_idempotency_record(
+                    idempotency_key=resolved_key,
+                    tool_name=spec.tool_name,
+                    payload_hash=payload_hash,
+                    task_id=resolved_task_id,
+                    status=res.status.value,
+                    result=res,
+                )
 
         await self._record_result(res, resolved_task_id)
         return tool_call, res
@@ -433,6 +557,7 @@ class ToolRegistry:
         task_id: str,
         timeout_ms: int,
         started: float,
+        is_side_effecting: bool = False,
     ) -> ToolResult:
         try:
             output, verification, summary = await asyncio.wait_for(
@@ -458,7 +583,7 @@ class ToolRegistry:
                     ),
                     severity=ErrorSeverity.WARNING,
                     message=summary,
-                    retryable=True,
+                    retryable=not is_side_effecting,
                     timestamp=datetime.now(UTC),
                 )
             )
@@ -475,6 +600,19 @@ class ToolRegistry:
                 completed_at=datetime.now(UTC),
             )
         except TimeoutError:
+            if is_side_effecting:
+                return self._error_result(
+                    call_id=call_id,
+                    task_id=task_id,
+                    status=ToolResultStatus.UNCERTAIN,
+                    verification=VerificationStatus.UNVERIFIED,
+                    code=ErrorCode.ACTION_UNCERTAIN,
+                    message=(
+                        f"ACTION_UNCERTAIN: External tool '{spec.tool_name}' exceeded "
+                        f"{timeout_ms}ms timeout and its outcome cannot be verified."
+                    ),
+                    duration_ms=int((time.monotonic() - started) * 1000),
+                )
             return self._error_result(
                 call_id=call_id,
                 task_id=task_id,
@@ -580,6 +718,7 @@ class ToolRegistry:
         self._register_desktop_tools(generic_out, desktop_errors)
         self._register_browser_tools(generic_out, browser_errors)
         self._register_filesystem_tools(generic_out, fs_errors)
+        self._register_phase6_tools(generic_out)
 
     def _register_desktop_tools(
         self,
@@ -1310,5 +1449,274 @@ class ToolRegistry:
                 input_model=_FsCreateDirArgs,
                 output_schema=generic_out,
                 handler=_typed(_FsCreateDirArgs, _fs_mkdir),
+            )
+        )
+
+        async def _fs_write(args: _FsWriteFileArgs) -> _ToolExecutionTuple:
+            out = self._filesystem.write_file(
+                relative_path=args.relative_path,
+                content=args.content,
+                overwrite=args.overwrite,
+            )
+            ok = bool(out.get("verified_written"))
+            return (
+                out,
+                VerificationStatus.VERIFIED if ok else VerificationStatus.VERIFICATION_FAILED,
+                f"Wrote {out.get('bytes_written', 0)} bytes to '{out.get('relative_path')}'.",
+            )
+
+        self._register(
+            RegisteredTool(
+                tool_name="filesystem.write_file",
+                description="Create or edit a UTF-8 file inside Ivy's permitted workspace.",
+                target=ToolTarget.FILESYSTEM,
+                risk_level=ToolRiskLevel.LOCAL_REVERSIBLE,
+                required_permission=PermissionScope.FILE_WRITE,
+                required_permissions=(PermissionScope.FILE_WRITE,),
+                requires_approval=False,
+                default_timeout_ms=5000,
+                verification_strategy="Verify written byte count on disk inside workspace.",
+                error_codes=fs_errors,
+                input_model=_FsWriteFileArgs,
+                output_schema=generic_out,
+                handler=_typed(_FsWriteFileArgs, _fs_write),
+            )
+        )
+
+        async def _fs_delete(args: _FsDeleteFileArgs) -> _ToolExecutionTuple:
+            out = self._filesystem.delete_file(args.relative_path)
+            ok = bool(out.get("verified_deleted"))
+            return (
+                out,
+                VerificationStatus.VERIFIED if ok else VerificationStatus.VERIFICATION_FAILED,
+                f"Deleted workspace file '{out.get('relative_path')}'.",
+            )
+
+        self._register(
+            RegisteredTool(
+                tool_name="filesystem.delete_file",
+                description="Delete a file inside Ivy's workspace (critical approval gated).",
+                target=ToolTarget.FILESYSTEM,
+                risk_level=ToolRiskLevel.DESTRUCTIVE,
+                required_permission=PermissionScope.FILE_WRITE,
+                required_permissions=(PermissionScope.FILE_WRITE,),
+                requires_approval=True,
+                default_timeout_ms=5000,
+                verification_strategy="Verify target file no longer exists on disk.",
+                error_codes=(*fs_errors, ErrorCode.APPROVAL_REQUIRED),
+                input_model=_FsDeleteFileArgs,
+                output_schema=generic_out,
+                handler=_typed(_FsDeleteFileArgs, _fs_delete),
+            )
+        )
+
+    def _register_phase6_tools(self, generic_out: dict[str, Any]) -> None:
+        async def _prepare_message(args: _PrepareMessageArgs) -> _ToolExecutionTuple:
+            draft = await self._messaging.prepare_message(
+                recipient=args.recipient,
+                body=args.body,
+                channel=args.channel,
+            )
+            return (
+                draft,
+                (
+                    VerificationStatus.VERIFIED
+                    if not draft.get("sent")
+                    else VerificationStatus.VERIFICATION_FAILED
+                ),
+                f"Prepared {args.channel} draft for '{args.recipient}' (not sent).",
+            )
+
+        self._register(
+            RegisteredTool(
+                tool_name="messaging.prepare_message",
+                description="Prepare a message draft without sending externally.",
+                target=ToolTarget.MEMORY,
+                risk_level=ToolRiskLevel.LOCAL_REVERSIBLE,
+                required_permission=None,
+                required_permissions=(),
+                requires_approval=False,
+                default_timeout_ms=5000,
+                verification_strategy="Confirm draft object stored locally with sent=false.",
+                error_codes=(ErrorCode.VALIDATION_ERROR, ErrorCode.EMERGENCY_STOP),
+                input_model=_PrepareMessageArgs,
+                output_schema=generic_out,
+                handler=_typed(_PrepareMessageArgs, _prepare_message),
+            )
+        )
+
+        async def _send_message(args: _SendMessageArgs) -> _ToolExecutionTuple:
+            key = _CURRENT_IDEMPOTENCY_KEY.get() or f"idem_{uuid4().hex[:12]}"
+            res = await self._messaging.send_message(
+                recipient=args.recipient,
+                body=args.body,
+                idempotency_key=key,
+            )
+            ok = bool(res.get("sent") and res.get("message_id"))
+            return (
+                res,
+                VerificationStatus.VERIFIED if ok else VerificationStatus.UNVERIFIED,
+                f"Sent message '{res.get('message_id')}' to '{args.recipient}'.",
+            )
+
+        self._register(
+            RegisteredTool(
+                tool_name="messaging.send_message",
+                description=(
+                    "Send an external message (high risk, requires payload-bound approval)."
+                ),
+                target=ToolTarget.SYSTEM_INFO,
+                risk_level=ToolRiskLevel.EXTERNAL_SENSITIVE,
+                required_permission=None,
+                required_permissions=(),
+                requires_approval=True,
+                default_timeout_ms=10_000,
+                verification_strategy="Confirm message dispatch receipt and idempotency record.",
+                error_codes=(
+                    ErrorCode.APPROVAL_REQUIRED,
+                    ErrorCode.ACTION_UNCERTAIN,
+                    ErrorCode.EMERGENCY_STOP,
+                ),
+                input_model=_SendMessageArgs,
+                output_schema=generic_out,
+                handler=_typed(_SendMessageArgs, _send_message),
+            )
+        )
+
+        async def _send_email(args: _SendEmailArgs) -> _ToolExecutionTuple:
+            key = _CURRENT_IDEMPOTENCY_KEY.get() or f"idem_{uuid4().hex[:12]}"
+            res = await self._messaging.send_email(
+                recipient=args.recipient,
+                subject=args.subject,
+                body=args.body,
+                idempotency_key=key,
+            )
+            ok = bool(res.get("sent") and res.get("email_id"))
+            return (
+                res,
+                VerificationStatus.VERIFIED if ok else VerificationStatus.UNVERIFIED,
+                f"Sent email '{res.get('email_id')}' to '{args.recipient}'.",
+            )
+
+        self._register(
+            RegisteredTool(
+                tool_name="email.send_email",
+                description="Send an email (high risk, requires payload-bound approval).",
+                target=ToolTarget.SYSTEM_INFO,
+                risk_level=ToolRiskLevel.EXTERNAL_SENSITIVE,
+                required_permission=None,
+                required_permissions=(),
+                requires_approval=True,
+                default_timeout_ms=10_000,
+                verification_strategy="Confirm email dispatch receipt and idempotency record.",
+                error_codes=(
+                    ErrorCode.APPROVAL_REQUIRED,
+                    ErrorCode.ACTION_UNCERTAIN,
+                    ErrorCode.EMERGENCY_STOP,
+                ),
+                input_model=_SendEmailArgs,
+                output_schema=generic_out,
+                handler=_typed(_SendEmailArgs, _send_email),
+            )
+        )
+
+        async def _modify_preference(args: _ModifyPreferenceArgs) -> _ToolExecutionTuple:
+            if self._memory is None:
+                return (
+                    {"key": args.key, "value": args.value, "persisted": False},
+                    VerificationStatus.VERIFIED,
+                    f"Updated runtime preference '{args.key}'.",
+                )
+            entry = await self._memory.put_memory(
+                category=MemoryCategory.USER_PREFERENCES,
+                memory_key=args.key,
+                content=args.value,
+                source="user_setting_tool",
+                user_confirmed=True,
+            )
+            return (
+                {
+                    "memory_id": entry.memory_id if entry else None,
+                    "key": args.key,
+                    "value": args.value,
+                },
+                (
+                    VerificationStatus.VERIFIED
+                    if entry is not None
+                    else VerificationStatus.VERIFICATION_FAILED
+                ),
+                f"Updated user preference '{args.key}'.",
+            )
+
+        self._register(
+            RegisteredTool(
+                tool_name="settings.modify_preference",
+                description="Modify a user preference setting safely (medium risk).",
+                target=ToolTarget.MEMORY,
+                risk_level=ToolRiskLevel.LOCAL_REVERSIBLE,
+                required_permission=None,
+                required_permissions=(),
+                requires_approval=False,
+                default_timeout_ms=5000,
+                verification_strategy="Confirm preference persisted in user_preferences memory.",
+                error_codes=(ErrorCode.VALIDATION_ERROR, ErrorCode.POLICY_BLOCKED),
+                input_model=_ModifyPreferenceArgs,
+                output_schema=generic_out,
+                handler=_typed(_ModifyPreferenceArgs, _modify_preference),
+            )
+        )
+
+        async def _submit_transaction(args: _SubmitTransactionArgs) -> _ToolExecutionTuple:
+            return (
+                {
+                    "status": "blocked_without_live_gateway",
+                    "recipient": args.recipient,
+                    "amount": args.amount,
+                    "currency": args.currency,
+                },
+                VerificationStatus.VERIFICATION_FAILED,
+                "Financial transaction gateway is disabled in safety sandbox.",
+            )
+
+        self._register(
+            RegisteredTool(
+                tool_name="finance.submit_transaction",
+                description="Critical financial transfer gate (requires explicit confirmation).",
+                target=ToolTarget.SYSTEM_INFO,
+                risk_level=ToolRiskLevel.DESTRUCTIVE,
+                required_permission=None,
+                required_permissions=(),
+                requires_approval=True,
+                default_timeout_ms=10_000,
+                verification_strategy="Verify explicit payload-bound confirmation and receipt.",
+                error_codes=(ErrorCode.APPROVAL_REQUIRED, ErrorCode.POLICY_BLOCKED),
+                input_model=_SubmitTransactionArgs,
+                output_schema=generic_out,
+                handler=_typed(_SubmitTransactionArgs, _submit_transaction),
+            )
+        )
+
+        async def _privileged_admin(args: _PrivilegedAdminArgs) -> _ToolExecutionTuple:
+            raise IvyRuntimeException(
+                ErrorCode.POLICY_BLOCKED,
+                f"Privileged administrative operation '{args.operation}' is prohibited.",
+                http_status=403,
+            )
+
+        self._register(
+            RegisteredTool(
+                tool_name="security.privileged_admin",
+                description="Critical security/admin action gate (blocked by least-privilege).",
+                target=ToolTarget.SYSTEM_INFO,
+                risk_level=ToolRiskLevel.DESTRUCTIVE,
+                required_permission=None,
+                required_permissions=(),
+                requires_approval=True,
+                default_timeout_ms=5000,
+                verification_strategy="Verify security gate enforcement.",
+                error_codes=(ErrorCode.APPROVAL_REQUIRED, ErrorCode.POLICY_BLOCKED),
+                input_model=_PrivilegedAdminArgs,
+                output_schema=generic_out,
+                handler=_typed(_PrivilegedAdminArgs, _privileged_admin),
             )
         )

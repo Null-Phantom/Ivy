@@ -7,11 +7,16 @@
     "TaskStatus": {
       "type": "string",
       "enum": [
+        "received",
+        "understanding",
         "queued",
         "planning",
+        "waiting_approval",
         "awaiting_approval",
         "executing",
         "verifying",
+        "recovering",
+        "paused",
         "completed",
         "failed",
         "cancelling",
@@ -21,6 +26,43 @@
     "TaskPriority": {
       "type": "string",
       "enum": ["low", "normal", "high", "urgent"]
+    },
+    "PlanStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "step_id",
+        "title",
+        "tool_name",
+        "arguments",
+        "risk_tier",
+        "requires_approval",
+        "idempotency_key"
+      ],
+      "properties": {
+        "step_id": { "$ref": "common.schema.json#/$defs/ContractId" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "tool_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9_.]*$"
+        },
+        "arguments": { "$ref": "common.schema.json#/$defs/JsonMap" },
+        "risk_tier": {
+          "type": "string",
+          "enum": ["low", "medium", "high", "critical"]
+        },
+        "requires_approval": { "type": "boolean" },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9._:-]+$"
+        },
+        "timeout_ms": { "type": "integer", "minimum": 100, "maximum": 300000 },
+        "max_retries": { "type": "integer", "minimum": 0, "maximum": 5 }
+      }
     },
     "TaskStep": {
       "type": "object",
@@ -75,6 +117,36 @@
           "type": "array",
           "items": { "$ref": "#/$defs/TaskStep" }
         },
+        "parsed_intent": {
+          "anyOf": [{ "$ref": "common.schema.json#/$defs/JsonMap" }, { "type": "null" }]
+        },
+        "plan": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/PlanStep" }
+        },
+        "current_step_id": {
+          "anyOf": [{ "$ref": "common.schema.json#/$defs/ContractId" }, { "type": "null" }]
+        },
+        "completed_steps": {
+          "type": "array",
+          "items": { "$ref": "common.schema.json#/$defs/ContractId" }
+        },
+        "tool_calls": {
+          "type": "array",
+          "items": { "$ref": "tool-call.schema.json#/$defs/ToolCall" }
+        },
+        "approval_status": { "type": ["string", "null"], "maxLength": 64 },
+        "checkpoint_id": { "type": ["string", "null"], "maxLength": 128 },
+        "results": {
+          "type": "array",
+          "items": { "$ref": "tool-result.schema.json#/$defs/ToolResult" }
+        },
+        "verification_evidence": {
+          "type": "array",
+          "items": { "$ref": "common.schema.json#/$defs/JsonMap" }
+        },
+        "execution_mode": { "type": ["string", "null"], "maxLength": 64 },
+        "idempotency_key": { "type": ["string", "null"], "maxLength": 128 },
         "result_summary": { "type": ["string", "null"], "maxLength": 4000 },
         "error": {
           "anyOf": [{ "$ref": "error.schema.json#/$defs/IvyError" }, { "type": "null" }]

@@ -41,11 +41,12 @@ use crate::platform::{
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-const WINDOWS_ALLOWED_APPS: [(&str, &str, &str); 4] = [
+const WINDOWS_ALLOWED_APPS: [(&str, &str, &str); 5] = [
     ("calculator", "calc.exe", "Calculator"),
     ("notepad", "notepad.exe", "Notepad"),
     ("mspaint", "mspaint.exe", "Paint"),
     ("explorer", "explorer.exe", "Explorer"),
+    ("chrome", "chrome.exe", "Google Chrome"),
 ];
 
 pub struct WindowsPlatform;

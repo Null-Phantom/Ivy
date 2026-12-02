@@ -1,0 +1,257 @@
+name: Ivy Release Pipeline
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "Release channel"
+        required: true
+        default: "staging"
+        type: choice
+        options:
+          - staging
+          - production
+      version:
+        description: "Version tag (e.g. 0.1.0)"
+        required: true
+        default: "0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  verify-release-gates:
+    name: Verify QA, Security & Contracts Gates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Node dependencies & verify contracts
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm contracts:verify
+          pnpm lint
+          pnpm typecheck
+          pnpm test
+
+      - name: Sync Python 3.12 & run Ruff, Mypy, Pytest
+        working-directory: services/agent-runtime
+        run: |
+          uv sync --python 3.12 --frozen --extra dev
+          uv run --python 3.12 ruff check .
+          uv run --python 3.12 mypy ivy tests
+          uv run --python 3.12 pytest -v
+
+      - name: Dependency vulnerability audit
+        run: |
+          pnpm audit --audit-level=high
+          cd services/agent-runtime
+          uv export --frozen --no-hashes --no-emit-workspace --format requirements-txt | grep -v '^-e ' > reqs.txt
+          uv tool run pip-audit --no-deps --disable-pip -r reqs.txt
+
+  build-windows:
+    name: Build & Sign Windows Installers
+    needs: verify-release-gates
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Sync dependencies & install PyInstaller
+        run: |
+          pnpm install --frozen-lockfile
+          cd services/agent-runtime
+          uv sync --python 3.12 --frozen --extra dev
+          uv pip install pyinstaller
+
+      - name: Import Windows Authenticode certificate (required for production)
+        if: ${{ github.ref_type == 'tag' || inputs.channel == 'production' }}
+        shell: pwsh
+        env:
+          WINDOWS_SIGNING_CERT_B64: ${{ secrets.WINDOWS_SIGNING_CERT_B64 }}
+          WINDOWS_SIGNING_CERT_PASSWORD: ${{ secrets.WINDOWS_SIGNING_CERT_PASSWORD }}
+        run: |
+          if (-not $env:WINDOWS_SIGNING_CERT_B64) {
+            throw "WINDOWS_SIGNING_CERT_B64 secret is required for production releases. Refusing unsigned build."
+          }
+          $certPath = "$env:RUNNER_TEMP\ivy-win-cert.pfx"
+          [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:WINDOWS_SIGNING_CERT_B64))
+          $pwd = ConvertTo-SecureString $env:WINDOWS_SIGNING_CERT_PASSWORD -AsPlainText -Force
+          Import-PfxCertificate -FilePath $certPath -CertStoreLocation Cert:\CurrentUser\My -Password $pwd | Out-Null
+
+      - name: Build Windows installers (NSIS + MSI)
+        shell: pwsh
+        run: |
+          $envMode = if ("${{ inputs.channel }}" -eq "staging") { "staging" } else { "production" }
+          $reqSigned = $envMode -eq "production"
+          ./scripts/build/build_windows.ps1 -Environment $envMode -RequireSigned:$reqSigned
+
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ivy-windows-installers
+          path: dist-release/windows/*
+          if-no-files-found: error
+
+  build-macos:
+    name: Build, Sign & Notarize macOS DMG (${{ matrix.target }})
+    needs: verify-release-gates
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Sync dependencies & install PyInstaller
+        run: |
+          pnpm install --frozen-lockfile
+          cd services/agent-runtime
+          uv sync --python 3.12 --frozen --extra dev
+          uv pip install pyinstaller
+
+      - name: Configure Apple Developer ID signing & notarytool keychain
+        if: ${{ github.ref_type == 'tag' || inputs.channel == 'production' }}
+        env:
+          APPLE_CERTIFICATE_B64: ${{ secrets.APPLE_CERTIFICATE_B64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [[ -z "${APPLE_CERTIFICATE_B64:-}" || -z "${APPLE_SIGNING_IDENTITY:-}" || -z "${APPLE_ID:-}" ]]; then
+            echo "ERROR: Apple Developer signing and notarization secrets are required for production." >&2
+            exit 1
+          fi
+          KEYCHAIN_PATH="$RUNNER_TEMP/ivy-signing.keychain-db"
+          KEYCHAIN_PASS="$(uuidgen)"
+          echo "$APPLE_CERTIFICATE_B64" | base64 --decode > "$RUNNER_TEMP/dev-id.p12"
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security import "$RUNNER_TEMP/dev-id.p12" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+          xcrun notarytool store-credentials "ivy-notary" \
+            --apple-id "$APPLE_ID" \
+            --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+            --keychain "$KEYCHAIN_PATH"
+
+      - name: Build, sign, notarize, and verify macOS DMG
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_NOTARY_KEYCHAIN_PROFILE: ivy-notary
+        run: |
+          MODE="${{ inputs.channel }}"
+          if [[ -z "$MODE" ]]; then MODE="production"; fi
+          if [[ "$MODE" == "production" ]]; then export REQUIRE_SIGNED="true"; fi
+          bash scripts/build/build_macos.sh "$MODE" "${{ matrix.target }}"
+
+      - name: Upload macOS release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ivy-macos-${{ matrix.target }}
+          path: dist-release/macos-${{ matrix.target }}/*
+          if-no-files-found: error
+
+  publish-release:
+    name: Sign Update Manifest & Publish GitHub Release
+    needs: [build-windows, build-macos]
+    if: ${{ github.ref_type == 'tag' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+
+      - name: Sync runtime for manifest signing
+        working-directory: services/agent-runtime
+        run: uv sync --python 3.12 --frozen
+
+      - name: Sign latest.json update manifest
+        env:
+          IVY_UPDATE_SIGNING_PRIVATE_KEY: ${{ secrets.IVY_UPDATE_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [[ -z "${IVY_UPDATE_SIGNING_PRIVATE_KEY:-}" ]]; then
+            echo "ERROR: IVY_UPDATE_SIGNING_PRIVATE_KEY secret is required to publish signed updates." >&2
+            exit 1
+          fi
+          TAG="${GITHUB_REF_NAME}"
+          WIN_EXE="$(find release-artifacts/ivy-windows-installers -name '*.exe' | head -n 1)"
+          MAC_ARM="$(find release-artifacts/ivy-macos-aarch64-apple-darwin -name '*.dmg' | head -n 1)"
+          MAC_X64="$(find release-artifacts/ivy-macos-x86_64-apple-darwin -name '*.dmg' | head -n 1)"
+          services/agent-runtime/.venv/bin/python scripts/release/sign_manifest.py \
+            --version "$TAG" \
+            --channel stable \
+            --base-url "https://github.com/${{ github.repository }}/releases/download/${TAG}" \
+            --release-notes "Ivy ${TAG} verified release" \
+            --windows-exe "$WIN_EXE" \
+            --macos-arm64-dmg "$MAC_ARM" \
+            --macos-x64-dmg "$MAC_X64" \
+            --output release-artifacts/latest.json
+
+      - name: Publish signed GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release-artifacts/ivy-windows-installers/*
+            release-artifacts/ivy-macos-aarch64-apple-darwin/*
+            release-artifacts/ivy-macos-x86_64-apple-darwin/*
+            release-artifacts/latest.json
+          draft: true
+          generate_release_notes: true

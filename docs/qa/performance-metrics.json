@@ -1,0 +1,41 @@
+{
+  "measured_at": "2026-12-02T11:09:28.359696+00:00",
+  "memory": {
+    "current_mib": 2.928,
+    "peak_mib": 4.092
+  },
+  "latencies_ms": {
+    "app_startup": {
+      "p50": 288.967,
+      "p95": 298.867
+    },
+    "ipc_health": {
+      "p50": 4.571,
+      "p95": 5.11
+    },
+    "fast_path_task": {
+      "p50": 129.762,
+      "p95": 148.499
+    },
+    "langgraph_planned_task": {
+      "p50": 461.308,
+      "p95": 537.945
+    },
+    "checkpoint_recovery": {
+      "p50": 118.271,
+      "p95": 124.536
+    },
+    "wake_word_detection": {
+      "p50": 0.888,
+      "p95": 13.199
+    },
+    "voice_first_response": {
+      "p50": 6.248,
+      "p95": 6.745
+    },
+    "browser_open_and_observe": {
+      "p50": 47.854,
+      "p95": 556.188
+    }
+  }
+}

@@ -23,6 +23,7 @@
         "unsupported_application",
         "verification_failed",
         "uncertain_side_effect",
+        "ACTION_UNCERTAIN",
         "cancelled",
         "emergency_stop",
         "provider_unavailable",

@@ -29,6 +29,7 @@ export const ApprovalDecisionSchema = z.strictObject({
   outcome: ApprovalOutcomeSchema,
   decided_by: ApprovalDeciderSchema,
   reason: z.string().max(500).nullable().optional(),
+  payload_hash: z.string().max(128).nullable().optional(),
   decided_at: IsoTimestampSchema,
 });
 export type ApprovalDecision = z.infer<typeof ApprovalDecisionSchema>;
@@ -38,6 +39,9 @@ export const ApprovalDecidedEventSchema = z.strictObject({
   decision: ApprovalDecisionSchema,
 });
 export type ApprovalDecidedEvent = z.infer<typeof ApprovalDecidedEventSchema>;
+
+export const JsonMapSchema = z.record(z.string(), z.unknown());
+export type JsonMap = z.infer<typeof JsonMapSchema>;
 
 export const ToolRiskLevelSchema = z.enum(["read_only", "local_reversible", "external_sensitive", "destructive"]);
 export type ToolRiskLevel = z.infer<typeof ToolRiskLevelSchema>;
@@ -52,6 +56,8 @@ export const ApprovalRequestSchema = z.strictObject({
   action_summary: z.string().min(1).max(500),
   affected_targets: z.array(z.string().min(1).max(500)),
   idempotency_key: z.string().min(8).max(128).regex(new RegExp("^[a-zA-Z0-9._:-]+$")),
+  payload_hash: z.string().max(128).nullable().optional(),
+  tool_arguments: JsonMapSchema.nullable().optional(),
   requested_at: IsoTimestampSchema,
   expires_at: IsoTimestampSchema,
 });
@@ -107,7 +113,7 @@ export const PermissionSnapshotEventSchema = z.strictObject({
 });
 export type PermissionSnapshotEvent = z.infer<typeof PermissionSnapshotEventSchema>;
 
-export const ErrorCodeSchema = z.enum(["validation_error", "unauthorized_ipc", "permission_denied", "approval_required", "approval_denied", "policy_blocked", "tool_timeout", "tool_execution_failed", "element_not_found", "unsupported_application", "verification_failed", "uncertain_side_effect", "cancelled", "emergency_stop", "provider_unavailable", "internal_error"]);
+export const ErrorCodeSchema = z.enum(["validation_error", "unauthorized_ipc", "permission_denied", "approval_required", "approval_denied", "policy_blocked", "tool_timeout", "tool_execution_failed", "element_not_found", "unsupported_application", "verification_failed", "uncertain_side_effect", "ACTION_UNCERTAIN", "cancelled", "emergency_stop", "provider_unavailable", "internal_error"]);
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
 
 export const ErrorSeveritySchema = z.enum(["info", "warning", "error", "critical"]);
@@ -134,10 +140,23 @@ export type RuntimeErrorEvent = z.infer<typeof RuntimeErrorEventSchema>;
 export const LocaleCodeSchema = z.enum(["en-IN", "en-US", "hi-IN", "hi-Latn"]);
 export type LocaleCode = z.infer<typeof LocaleCodeSchema>;
 
+export const PlanStepSchema = z.strictObject({
+  step_id: ContractIdSchema,
+  title: z.string().min(1).max(200),
+  tool_name: z.string().min(1).max(128).regex(new RegExp("^[a-z][a-z0-9_.]*$")),
+  arguments: JsonMapSchema,
+  risk_tier: z.string(),
+  requires_approval: z.boolean(),
+  idempotency_key: z.string().min(8).max(128).regex(new RegExp("^[a-zA-Z0-9._:-]+$")),
+  timeout_ms: z.number().int().min(100).max(300000).optional(),
+  max_retries: z.number().int().min(0).max(5).optional(),
+});
+export type PlanStep = z.infer<typeof PlanStepSchema>;
+
 export const TaskPrioritySchema = z.enum(["low", "normal", "high", "urgent"]);
 export type TaskPriority = z.infer<typeof TaskPrioritySchema>;
 
-export const TaskStatusSchema = z.enum(["queued", "planning", "awaiting_approval", "executing", "verifying", "completed", "failed", "cancelling", "cancelled"]);
+export const TaskStatusSchema = z.enum(["received", "understanding", "queued", "planning", "waiting_approval", "awaiting_approval", "executing", "verifying", "recovering", "paused", "completed", "failed", "cancelling", "cancelled"]);
 export type TaskStatus = z.infer<typeof TaskStatusSchema>;
 
 export const VerificationStatusSchema = z.enum(["verified", "unverified", "verification_failed", "not_applicable"]);
@@ -151,30 +170,6 @@ export const TaskStepSchema = z.strictObject({
   verification: VerificationStatusSchema,
 });
 export type TaskStep = z.infer<typeof TaskStepSchema>;
-
-export const TaskSchema = z.strictObject({
-  schema_version: SchemaVersionSchema,
-  task_id: ContractIdSchema,
-  status: TaskStatusSchema,
-  priority: TaskPrioritySchema,
-  locale: LocaleCodeSchema,
-  prompt: z.string().min(1).max(8000),
-  steps: z.array(TaskStepSchema),
-  result_summary: z.string().max(4000).nullable().optional(),
-  error: IvyErrorSchema.nullable().optional(),
-  created_at: IsoTimestampSchema,
-  updated_at: IsoTimestampSchema,
-});
-export type Task = z.infer<typeof TaskSchema>;
-
-export const TaskUpdatedEventSchema = z.strictObject({
-  event_type: z.literal("task.updated"),
-  task: TaskSchema,
-});
-export type TaskUpdatedEvent = z.infer<typeof TaskUpdatedEventSchema>;
-
-export const JsonMapSchema = z.record(z.string(), z.unknown());
-export type JsonMap = z.infer<typeof JsonMapSchema>;
 
 export const ToolTargetSchema = z.enum(["browser", "desktop_ui", "filesystem", "application", "memory", "system_info"]);
 export type ToolTarget = z.infer<typeof ToolTargetSchema>;
@@ -194,12 +189,6 @@ export const ToolCallSchema = z.strictObject({
 });
 export type ToolCall = z.infer<typeof ToolCallSchema>;
 
-export const ToolCallRequestedEventSchema = z.strictObject({
-  event_type: z.literal("tool.call_requested"),
-  tool_call: ToolCallSchema,
-});
-export type ToolCallRequestedEvent = z.infer<typeof ToolCallRequestedEventSchema>;
-
 export const ToolResultStatusSchema = z.enum(["succeeded", "failed", "blocked_by_policy", "awaiting_approval", "cancelled", "timed_out", "uncertain"]);
 export type ToolResultStatus = z.infer<typeof ToolResultStatusSchema>;
 
@@ -216,6 +205,44 @@ export const ToolResultSchema = z.strictObject({
   completed_at: IsoTimestampSchema,
 });
 export type ToolResult = z.infer<typeof ToolResultSchema>;
+
+export const TaskSchema = z.strictObject({
+  schema_version: SchemaVersionSchema,
+  task_id: ContractIdSchema,
+  status: TaskStatusSchema,
+  priority: TaskPrioritySchema,
+  locale: LocaleCodeSchema,
+  prompt: z.string().min(1).max(8000),
+  steps: z.array(TaskStepSchema),
+  parsed_intent: JsonMapSchema.nullable().optional(),
+  plan: z.array(PlanStepSchema).optional(),
+  current_step_id: ContractIdSchema.nullable().optional(),
+  completed_steps: z.array(ContractIdSchema).optional(),
+  tool_calls: z.array(ToolCallSchema).optional(),
+  approval_status: z.string().max(64).nullable().optional(),
+  checkpoint_id: z.string().max(128).nullable().optional(),
+  results: z.array(ToolResultSchema).optional(),
+  verification_evidence: z.array(JsonMapSchema).optional(),
+  execution_mode: z.string().max(64).nullable().optional(),
+  idempotency_key: z.string().max(128).nullable().optional(),
+  result_summary: z.string().max(4000).nullable().optional(),
+  error: IvyErrorSchema.nullable().optional(),
+  created_at: IsoTimestampSchema,
+  updated_at: IsoTimestampSchema,
+});
+export type Task = z.infer<typeof TaskSchema>;
+
+export const TaskUpdatedEventSchema = z.strictObject({
+  event_type: z.literal("task.updated"),
+  task: TaskSchema,
+});
+export type TaskUpdatedEvent = z.infer<typeof TaskUpdatedEventSchema>;
+
+export const ToolCallRequestedEventSchema = z.strictObject({
+  event_type: z.literal("tool.call_requested"),
+  tool_call: ToolCallSchema,
+});
+export type ToolCallRequestedEvent = z.infer<typeof ToolCallRequestedEventSchema>;
 
 export const ToolResultRecordedEventSchema = z.strictObject({
   event_type: z.literal("tool.result_recorded"),
@@ -363,6 +390,33 @@ export type CreateTaskRequest = z.infer<typeof CreateTaskRequestSchema>;
 
 export const CredentialSourceSchema = z.enum(["keychain", "env", "unconfigured"]);
 export type CredentialSource = z.infer<typeof CredentialSourceSchema>;
+
+export const MemoryCategorySchema = z.enum(["user_preferences", "conversation_history", "task_history", "long_term_facts", "temporary_context"]);
+export type MemoryCategory = z.infer<typeof MemoryCategorySchema>;
+
+export const MemoryEntrySchema = z.strictObject({
+  schema_version: SchemaVersionSchema,
+  memory_id: ContractIdSchema,
+  category: MemoryCategorySchema,
+  memory_key: z.string().min(1).max(128),
+  content: z.string().min(1).max(4000),
+  metadata: JsonMapSchema.nullable().optional(),
+  source: z.string().min(1).max(64),
+  user_confirmed: z.boolean(),
+  expires_at: IsoTimestampSchema.nullable().optional(),
+  created_at: IsoTimestampSchema,
+  updated_at: IsoTimestampSchema,
+});
+export type MemoryEntry = z.infer<typeof MemoryEntrySchema>;
+
+export const MemorySettingsSchema = z.strictObject({
+  schema_version: SchemaVersionSchema,
+  memory_enabled: z.boolean(),
+  capture_conversation_history: z.boolean(),
+  capture_task_history: z.boolean(),
+  updated_at: IsoTimestampSchema,
+});
+export type MemorySettings = z.infer<typeof MemorySettingsSchema>;
 
 export const ProviderIdSchema = z.enum(["openai", "elevenlabs", "deepgram"]);
 export type ProviderId = z.infer<typeof ProviderIdSchema>;

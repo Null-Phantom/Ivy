@@ -13,6 +13,9 @@ desktop.ini
 .env
 .env.*
 !.env.example
+!apps/desktop/.env.development
+!apps/desktop/.env.staging
+!apps/desktop/.env.production
 *.pem
 *.key
 *.p12
@@ -25,6 +28,7 @@ node_modules/
 .pnpm-store/
 dist/
 build/
+!scripts/build/
 coverage/
 .vite/
 *.tsbuildinfo

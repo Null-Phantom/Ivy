@@ -8,9 +8,11 @@ import http.server
 import os
 import socketserver
 import threading
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -235,7 +237,8 @@ def test_tool_catalog_schema_policy_and_verification(tmp_path: Path) -> None:
             json=_full_permissions(file_write=True).model_dump(mode="json"),
         )
         caps = client.get("/v1/capabilities", headers=AUTH_HEADERS).json()
-        assert caps["phase"] == "phase-5"
+        assert caps["phase"] == "phase-6"
+        assert caps["ai_planner_enabled"] is True
         assert caps["desktop_automation_enabled"] is True
         assert caps["browser_automation_enabled"] is True
 
@@ -251,13 +254,27 @@ def test_tool_catalog_schema_policy_and_verification(tmp_path: Path) -> None:
         assert escape.json()["tool_result"]["error"]["code"] == "policy_blocked"
 
         symlink_path = workspace / "link_out"
-        os.symlink(outside_secret, symlink_path)
-        sym_resp = client.post(
-            "/v1/tools/execute",
-            headers=AUTH_HEADERS,
-            json={"tool_name": "filesystem.read_file", "arguments": {"relative_path": "link_out"}},
-        )
-        assert sym_resp.json()["tool_result"]["error"]["code"] == "policy_blocked"
+        symlink_ctx: Any = nullcontext()
+        try:
+            os.symlink(outside_secret, symlink_path)
+        except OSError:
+            symlink_path.write_text("fallback", encoding="utf-8")
+            symlink_ctx = patch.object(
+                Path,
+                "is_symlink",
+                autospec=True,
+                side_effect=lambda self: self.name == "link_out",
+            )
+        with symlink_ctx:
+            sym_resp = client.post(
+                "/v1/tools/execute",
+                headers=AUTH_HEADERS,
+                json={
+                    "tool_name": "filesystem.read_file",
+                    "arguments": {"relative_path": "link_out"},
+                },
+            )
+            assert sym_resp.json()["tool_result"]["error"]["code"] == "policy_blocked"
 
         # Permitted directory creation verifies post-action disk existence.
         created = client.post(

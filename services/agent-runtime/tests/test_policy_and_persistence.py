@@ -108,7 +108,7 @@ async def test_sqlite_migrations_and_event_bus(tmp_path: Path) -> None:
     db = SqliteDatabase(db_path, MIGRATIONS_DIR)
 
     first = await db.initialize()
-    assert first == ["0001_init"]
+    assert first == ["0001_init", "0002_phase6_agent_memory"]
     second = await db.initialize()
     assert second == []
 
@@ -117,7 +117,17 @@ async def test_sqlite_migrations_and_event_bus(tmp_path: Path) -> None:
             "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
         )
         tables = {row[0] for row in await cursor.fetchall()}
-    assert {"schema_migrations", "tasks", "approval_audit_log", "memory_entries"} <= tables
+    assert {
+        "schema_migrations",
+        "tasks",
+        "approval_audit_log",
+        "memory_entries",
+        "task_checkpoints",
+        "task_checkpoint_writes",
+        "idempotency_ledger",
+        "memory_records",
+        "memory_settings",
+    } <= tables
 
     bus = AppEventBus()
     from ivy_contracts import LocaleCode, Task, TaskUpdatedEvent

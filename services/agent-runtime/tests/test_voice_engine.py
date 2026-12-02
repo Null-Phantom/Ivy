@@ -521,7 +521,7 @@ def test_voice_api_endpoints_auth_emergency_stop_and_ws(tmp_path: Path) -> None:
 
         caps = client.get("/v1/capabilities", headers=AUTH_HEADERS)
         assert caps.status_code == 200
-        assert caps.json()["phase"] == "phase-5"
+        assert caps.json()["phase"] == "phase-6"
 
         configured = client.post(
             "/v1/voice/configure",

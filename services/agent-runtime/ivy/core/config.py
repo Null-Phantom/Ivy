@@ -1,4 +1,4 @@
-"""Core runtime configuration with localhost-only and privacy-by-default invariants."""
+"""Core runtime configuration with environment separation and privacy-by-default invariants."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ class RuntimeSettings(BaseSettings):
         extra="ignore",
     )
 
-    env: Literal["development", "test", "production"] = "development"
+    env: Literal["development", "staging", "production"] | Literal["test"] = "development"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
     runtime_host: str = "127.0.0.1"
@@ -34,16 +34,29 @@ class RuntimeSettings(BaseSettings):
     host_bridge_url: str | None = None
     host_bridge_token: SecretStr = Field(default=SecretStr(""))
     automation_workspace_root: Path = Path("./data/workspace")
+    updates_cache_dir: Path = Path("./data/updates")
+    diagnostics_dir: Path = Path("./data/diagnostics")
+
+    # Release & Update configuration
+    app_channel: Literal["development", "staging", "stable"] = "development"
+    update_manifest_url: str | None = None
+    update_public_key_b64: str | None = None
 
     # Privacy defaults: never persist raw mic audio or screenshots unless explicitly enabled.
     store_audio_debug: bool = False
     store_screenshots: bool = False
     telemetry_enabled: bool = False
+    sentry_dsn: SecretStr = Field(default=SecretStr(""))
 
     default_locale: LocaleCode = LocaleCode.EN_IN
     default_voice_gender: VoiceGender = VoiceGender.FEMALE
     wake_word_enabled: bool = False
     wake_word_phrase: str = Field(default="Hey Ivy", min_length=1, max_length=64)
+
+    @property
+    def debug_endpoints_enabled(self) -> bool:
+        """Disable OpenAPI/Swagger debug docs in staging and production builds."""
+        return self.env in ("development", "test")
 
     @field_validator("runtime_host")
     @classmethod
@@ -66,3 +79,18 @@ class RuntimeSettings(BaseSettings):
         if parsed.scheme not in ("http", "https") or host not in LOOPBACK_HOSTS:
             raise ValueError(f"IVY_HOST_BRIDGE_URL must use loopback http(s), got '{value}'")
         return value.strip().rstrip("/")
+
+    @field_validator("update_manifest_url")
+    @classmethod
+    def validate_update_manifest_url(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        parsed = urlparse(value.strip())
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme == "https" and parsed.netloc:
+            return value.strip()
+        if parsed.scheme == "http" and host in LOOPBACK_HOSTS:
+            return value.strip()
+        raise ValueError(
+            "IVY_UPDATE_MANIFEST_URL must use https:// (or loopback http:// for local tests)."
+        )

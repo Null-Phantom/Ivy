@@ -1,4 +1,4 @@
-"""Structured logging with automatic secret redaction and OTel tracing baseline."""
+"""Structured logging with automatic secret/PII redaction and OTel tracing baseline."""
 
 from __future__ import annotations
 
@@ -19,13 +19,19 @@ SENSITIVE_KEY_MARKERS = (
     "authorization",
     "cookie",
     "credential",
+    "sentry_dsn",
+    "base64_png",
+    "pcm16",
+    "raw_audio",
+    "screenshot",
+    "private_key",
 )
 
 
 def redact_sensitive_fields(
     _logger: WrappedLogger, _method_name: str, event_dict: EventDict
 ) -> EventDict:
-    """Scrub secret-bearing keys before structured logs leave the runtime."""
+    """Scrub secret-bearing and media-payload keys before structured logs leave the runtime."""
     sanitized: dict[str, Any] = {}
     for key, value in event_dict.items():
         lowered = key.lower()

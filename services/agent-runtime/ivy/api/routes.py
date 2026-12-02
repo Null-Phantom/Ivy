@@ -21,6 +21,9 @@ from ivy_contracts import (
     EmergencyStopTriggeredEvent,
     ErrorCode,
     LocaleCode,
+    MemoryCategory,
+    MemoryEntry,
+    MemorySettings,
     PermissionEntry,
     PermissionGrantState,
     PermissionScope,
@@ -45,11 +48,14 @@ from pydantic import BaseModel, Field
 
 from ivy import __version__
 from ivy.core.errors import IvyRuntimeException
+from ivy.memory.manager import MemoryManager
+from ivy.observability.metrics import RuntimeMetricsSnapshot, RuntimeObservability
 from ivy.orchestration.task_manager import TaskManager
 from ivy.policies.engine import PolicyDecision, PolicyEngine
 from ivy.providers.registry import ProviderRegistry
 from ivy.security.auth import AuthDep, authenticate_websocket
 from ivy.tools import ToolRegistry
+from ivy.updates.manager import UpdateManager, UpdatePolicy, UpdateStatus
 from ivy.voice.session_manager import VoiceSessionManager
 
 logger = structlog.get_logger(__name__)
@@ -60,11 +66,23 @@ router = APIRouter()
 class RuntimeInfoResponse(BaseModel):
     schema_version: str
     version: str
+    environment: str
+    channel: str
+    debug_endpoints_enabled: bool
     python_version: str
     host_bound: str
     emergency_stop_active: bool
     store_audio_debug: bool
     store_screenshots: bool
+
+
+class UpdateCheckBody(BaseModel):
+    manifest_url: str | None = None
+    public_key_b64: str | None = None
+
+
+class UpdateInstallBody(BaseModel):
+    user_confirmed: bool = False
 
 
 class CancelTaskBody(BaseModel):
@@ -128,6 +146,7 @@ class ExecuteToolBody(BaseModel):
     arguments: dict[str, Any] = Field(default_factory=dict)
     task_id: str | None = None
     approval_granted: bool = False
+    approved_payload_hash: str | None = None
     idempotency_key: str | None = None
     timeout_ms: int | None = Field(default=None, ge=100, le=300000)
 
@@ -137,7 +156,41 @@ class ToolExecutionResponse(BaseModel):
     tool_result: ToolResult
 
 
-def _default_permission_snapshot(emergency_stop_active: bool) -> PermissionSnapshot:
+class MemoryCreateBody(BaseModel):
+    category: MemoryCategory
+    memory_key: str = Field(min_length=1, max_length=128)
+    content: str = Field(min_length=1, max_length=4000)
+    source: str = Field(default="user", min_length=1, max_length=64)
+    user_confirmed: bool = True
+    metadata: dict[str, Any] | None = None
+    ttl_seconds: int | None = Field(default=None, ge=1, le=86_400)
+
+
+class MemoryUpdateBody(BaseModel):
+    content: str | None = Field(default=None, min_length=1, max_length=4000)
+    memory_key: str | None = Field(default=None, min_length=1, max_length=128)
+    user_confirmed: bool | None = None
+
+
+class MemorySettingsBody(BaseModel):
+    memory_enabled: bool | None = None
+    capture_conversation_history: bool | None = None
+    capture_task_history: bool | None = None
+
+
+class PauseTaskBody(BaseModel):
+    reason: str = "Paused by user"
+
+
+class CheckpointSummaryResponse(BaseModel):
+    checkpoint_id: str
+    task_id: str
+    step_index: int
+    lifecycle_state: str
+    created_at: str
+
+
+def default_permission_snapshot(emergency_stop_active: bool) -> PermissionSnapshot:
     now = datetime.now(UTC)
     if sys.platform == "darwin":
         platform = DesktopPlatform.MACOS
@@ -193,6 +246,9 @@ async def runtime_info(request: Request) -> RuntimeInfoResponse:
     return RuntimeInfoResponse(
         schema_version=SCHEMA_VERSION,
         version=__version__,
+        environment=settings.env,
+        channel=settings.app_channel,
+        debug_endpoints_enabled=settings.debug_endpoints_enabled,
         python_version=f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}",
         host_bound=settings.runtime_host,
         emergency_stop_active=bool(request.app.state.emergency_stop_active),
@@ -238,8 +294,8 @@ async def get_capabilities(request: Request) -> RuntimeCapabilities:
 
     return RuntimeCapabilities(
         schema_version=SCHEMA_VERSION,
-        phase="phase-5",
-        ai_planner_enabled=False,
+        phase="phase-6",
+        ai_planner_enabled=True,
         voice_pipeline_enabled=voice_ready,
         browser_automation_enabled=browser_ready,
         desktop_automation_enabled=desktop_ready,
@@ -265,6 +321,7 @@ async def execute_tool(body: ExecuteToolBody, request: Request) -> ToolExecution
         permissions=permissions,
         task_id=body.task_id,
         approval_granted=body.approval_granted,
+        approved_payload_hash=body.approved_payload_hash,
         idempotency_key=body.idempotency_key,
         timeout_ms=body.timeout_ms,
     )
@@ -276,7 +333,7 @@ async def get_permissions(request: Request) -> PermissionSnapshot:
     snapshot: PermissionSnapshot | None = request.app.state.permission_snapshot
     emergency = bool(request.app.state.emergency_stop_active)
     if snapshot is None:
-        return _default_permission_snapshot(emergency)
+        return default_permission_snapshot(emergency)
     return snapshot.model_copy(update={"emergency_stop_active": emergency})
 
 
@@ -308,12 +365,14 @@ async def create_task(
     body: CreateTaskRequest,
     request: Request,
     require_approval: bool = Query(default=False),
+    force_llm_provider: bool = Query(default=False),
 ) -> Task:
     manager: TaskManager = request.app.state.task_manager
     return await manager.create_task(
         body,
         require_approval=require_approval,
         emergency_stop_active=bool(request.app.state.emergency_stop_active),
+        force_llm_provider=force_llm_provider,
     )
 
 
@@ -351,6 +410,188 @@ async def submit_approval(
 ) -> Task:
     manager: TaskManager = request.app.state.task_manager
     return await manager.submit_approval(task_id, decision)
+
+
+@router.post("/v1/tasks/{task_id}/pause", response_model=Task, dependencies=[AuthDep])
+async def pause_task(
+    task_id: str,
+    request: Request,
+    body: PauseTaskBody | None = None,
+) -> Task:
+    manager: TaskManager = request.app.state.task_manager
+    reason = body.reason if body else "Paused by user"
+    return await manager.pause_task(task_id, reason=reason)
+
+
+@router.post("/v1/tasks/{task_id}/resume", response_model=Task, dependencies=[AuthDep])
+async def resume_task(task_id: str, request: Request) -> Task:
+    manager: TaskManager = request.app.state.task_manager
+    return await manager.resume_task(task_id)
+
+
+@router.get(
+    "/v1/tasks/{task_id}/checkpoints",
+    response_model=list[CheckpointSummaryResponse],
+    dependencies=[AuthDep],
+)
+async def list_task_checkpoints(task_id: str, request: Request) -> list[CheckpointSummaryResponse]:
+    manager: TaskManager = request.app.state.task_manager
+    records = await manager.list_checkpoints(task_id)
+    return [
+        CheckpointSummaryResponse(
+            checkpoint_id=r.checkpoint_id,
+            task_id=r.task_id,
+            step_index=r.step_index,
+            lifecycle_state=r.lifecycle_state,
+            created_at=r.created_at,
+        )
+        for r in records
+    ]
+
+
+@router.get("/v1/memory", response_model=list[MemoryEntry], dependencies=[AuthDep])
+async def list_memory(
+    request: Request,
+    category: MemoryCategory | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+) -> list[MemoryEntry]:
+    mm: MemoryManager = request.app.state.memory_manager
+    return await mm.list_memories(category=category, limit=limit)
+
+
+@router.post("/v1/memory", response_model=MemoryEntry, status_code=201, dependencies=[AuthDep])
+async def create_memory(body: MemoryCreateBody, request: Request) -> MemoryEntry:
+    mm: MemoryManager = request.app.state.memory_manager
+    entry = await mm.put_memory(
+        category=body.category,
+        memory_key=body.memory_key,
+        content=body.content,
+        source=body.source,
+        user_confirmed=body.user_confirmed,
+        metadata=body.metadata,
+        ttl_seconds=body.ttl_seconds,
+        automatic=False,
+    )
+    if entry is None:
+        raise IvyRuntimeException(
+            ErrorCode.POLICY_BLOCKED,
+            "Memory entry was not stored.",
+            http_status=400,
+        )
+    return entry
+
+
+@router.patch("/v1/memory/{memory_id}", response_model=MemoryEntry, dependencies=[AuthDep])
+async def update_memory(
+    memory_id: str,
+    body: MemoryUpdateBody,
+    request: Request,
+) -> MemoryEntry:
+    mm: MemoryManager = request.app.state.memory_manager
+    return await mm.update_memory(
+        memory_id,
+        content=body.content,
+        memory_key=body.memory_key,
+        user_confirmed=body.user_confirmed,
+    )
+
+
+@router.delete("/v1/memory/{memory_id}", dependencies=[AuthDep])
+async def delete_memory(memory_id: str, request: Request) -> dict[str, bool]:
+    mm: MemoryManager = request.app.state.memory_manager
+    deleted = await mm.delete_memory(memory_id)
+    if not deleted:
+        raise IvyRuntimeException(
+            ErrorCode.VALIDATION_ERROR,
+            f"Memory entry '{memory_id}' was not found.",
+            http_status=404,
+        )
+    return {"deleted": True}
+
+
+@router.post("/v1/memory/clear-conversations", dependencies=[AuthDep])
+async def clear_memory_conversations(request: Request) -> dict[str, int]:
+    mm: MemoryManager = request.app.state.memory_manager
+    cleared = await mm.clear_conversation_history()
+    return {"cleared_count": cleared}
+
+
+@router.get("/v1/memory/settings", response_model=MemorySettings, dependencies=[AuthDep])
+async def get_memory_settings(request: Request) -> MemorySettings:
+    mm: MemoryManager = request.app.state.memory_manager
+    return await mm.get_settings()
+
+
+@router.put("/v1/memory/settings", response_model=MemorySettings, dependencies=[AuthDep])
+async def update_memory_settings(
+    body: MemorySettingsBody,
+    request: Request,
+) -> MemorySettings:
+    mm: MemoryManager = request.app.state.memory_manager
+    return await mm.update_settings(
+        memory_enabled=body.memory_enabled,
+        capture_conversation_history=body.capture_conversation_history,
+        capture_task_history=body.capture_task_history,
+    )
+
+
+@router.get(
+    "/v1/observability/metrics",
+    response_model=RuntimeMetricsSnapshot,
+    dependencies=[AuthDep],
+)
+async def get_observability_metrics(request: Request) -> RuntimeMetricsSnapshot:
+    obs: RuntimeObservability = request.app.state.observability
+    return obs.snapshot()
+
+
+@router.get("/v1/observability/diagnostics", dependencies=[AuthDep])
+async def get_observability_diagnostics(request: Request) -> dict[str, Any]:
+    obs: RuntimeObservability = request.app.state.observability
+    settings = request.app.state.settings
+    return obs.diagnostics_bundle(
+        extra={
+            "host_bound": settings.runtime_host,
+            "port": request.app.state.bound_port,
+            "emergency_stop_active": bool(request.app.state.emergency_stop_active),
+        }
+    )
+
+
+@router.get("/v1/updates/status", response_model=UpdateStatus, dependencies=[AuthDep])
+async def get_update_status(request: Request) -> UpdateStatus:
+    um: UpdateManager = request.app.state.update_manager
+    return um.status()
+
+
+@router.put("/v1/updates/policy", response_model=UpdateStatus, dependencies=[AuthDep])
+async def set_update_policy(body: UpdatePolicy, request: Request) -> UpdateStatus:
+    um: UpdateManager = request.app.state.update_manager
+    return um.update_policy(body)
+
+
+@router.post("/v1/updates/check", response_model=UpdateStatus, dependencies=[AuthDep])
+async def check_for_updates(
+    request: Request,
+    body: UpdateCheckBody | None = None,
+) -> UpdateStatus:
+    um: UpdateManager = request.app.state.update_manager
+    return await um.check_for_updates(
+        manifest_url=body.manifest_url if body else None,
+        public_key_b64=body.public_key_b64 if body else None,
+    )
+
+
+@router.post("/v1/updates/download", response_model=UpdateStatus, dependencies=[AuthDep])
+async def download_update(request: Request) -> UpdateStatus:
+    um: UpdateManager = request.app.state.update_manager
+    return await um.download_update()
+
+
+@router.post("/v1/updates/install", response_model=UpdateStatus, dependencies=[AuthDep])
+async def install_update(body: UpdateInstallBody, request: Request) -> UpdateStatus:
+    um: UpdateManager = request.app.state.update_manager
+    return await um.install_update(user_confirmed=body.user_confirmed)
 
 
 @router.websocket("/v1/tasks/{task_id}/events")

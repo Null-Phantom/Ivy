@@ -182,3 +182,67 @@ class ScopedFilesystemAdapter:
             "truncated": total_bytes > len(raw),
             "content": text,
         }
+
+    def write_file(
+        self,
+        relative_path: str,
+        content: str,
+        overwrite: bool = True,
+    ) -> dict[str, Any]:
+        target = self.resolve_safe_path(relative_path)
+        if target == self._root:
+            raise IvyRuntimeException(
+                ErrorCode.VALIDATION_ERROR,
+                "Specify a file path inside the workspace root.",
+                http_status=400,
+            )
+        if target.exists() and target.is_dir():
+            raise IvyRuntimeException(
+                ErrorCode.VALIDATION_ERROR,
+                f"Path '{relative_path}' is a directory.",
+                http_status=409,
+            )
+        if target.exists() and not overwrite:
+            raise IvyRuntimeException(
+                ErrorCode.VALIDATION_ERROR,
+                f"File '{relative_path}' already exists and overwrite=False.",
+                http_status=409,
+            )
+
+        target.parent.mkdir(parents=True, exist_ok=True)
+        encoded = content.encode("utf-8")
+        target.write_bytes(encoded)
+        verified = target.is_file() and target.stat().st_size == len(encoded)
+        return {
+            "relative_path": target.relative_to(self._root).as_posix(),
+            "bytes_written": len(encoded),
+            "verified_written": verified,
+        }
+
+    def delete_file(self, relative_path: str) -> dict[str, Any]:
+        target = self.resolve_safe_path(relative_path)
+        if target == self._root:
+            raise IvyRuntimeException(
+                ErrorCode.POLICY_BLOCKED,
+                "Cannot delete the workspace root directory.",
+                http_status=403,
+            )
+        if not target.exists():
+            raise IvyRuntimeException(
+                ErrorCode.VALIDATION_ERROR,
+                f"File '{relative_path}' does not exist in workspace.",
+                http_status=404,
+            )
+        if target.is_dir():
+            raise IvyRuntimeException(
+                ErrorCode.POLICY_BLOCKED,
+                "Recursive directory deletion is blocked by safety policy.",
+                http_status=403,
+            )
+        target.unlink()
+        verified_deleted = not target.exists()
+        return {
+            "relative_path": target.relative_to(self._root).as_posix(),
+            "verified_deleted": verified_deleted,
+        }
+

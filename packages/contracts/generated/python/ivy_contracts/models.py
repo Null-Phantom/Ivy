@@ -44,6 +44,7 @@ class ApprovalDecision(BaseModel):
     outcome: ApprovalOutcome
     decided_by: ApprovalDecider
     reason: str | None = Field(default=None, max_length=500)
+    payload_hash: str | None = Field(default=None, max_length=128)
     decided_at: IsoTimestamp
 
 
@@ -53,6 +54,9 @@ class ApprovalDecidedEvent(BaseModel):
 
     event_type: Literal["approval.decided"]
     decision: ApprovalDecision
+
+
+JsonMap = dict[str, Any]
 
 
 class ToolRiskLevel(StrEnum):
@@ -75,6 +79,8 @@ class ApprovalRequest(BaseModel):
     action_summary: str = Field(min_length=1, max_length=500)
     affected_targets: list[str]
     idempotency_key: str = Field(min_length=8, max_length=128, pattern="^[a-zA-Z0-9._:-]+$")
+    payload_hash: str | None = Field(default=None, max_length=128)
+    tool_arguments: JsonMap | None = Field(default=None)
     requested_at: IsoTimestamp
     expires_at: IsoTimestamp
 
@@ -172,6 +178,7 @@ class ErrorCode(StrEnum):
     UNSUPPORTED_APPLICATION = "unsupported_application"
     VERIFICATION_FAILED = "verification_failed"
     UNCERTAIN_SIDE_EFFECT = "uncertain_side_effect"
+    ACTION_UNCERTAIN = "ACTION_UNCERTAIN"
     CANCELLED = "cancelled"
     EMERGENCY_STOP = "emergency_stop"
     PROVIDER_UNAVAILABLE = "provider_unavailable"
@@ -215,6 +222,21 @@ class LocaleCode(StrEnum):
     HI_LATN = "hi-Latn"
 
 
+class PlanStep(BaseModel):
+
+    model_config = ConfigDict(extra="forbid")
+
+    step_id: ContractId
+    title: str = Field(min_length=1, max_length=200)
+    tool_name: str = Field(min_length=1, max_length=128, pattern="^[a-z][a-z0-9_.]*$")
+    arguments: JsonMap
+    risk_tier: str
+    requires_approval: bool
+    idempotency_key: str = Field(min_length=8, max_length=128, pattern="^[a-zA-Z0-9._:-]+$")
+    timeout_ms: int | None = Field(default=None, ge=100, le=300000)
+    max_retries: int | None = Field(default=None, ge=0, le=5)
+
+
 class TaskPriority(StrEnum):
     LOW = "low"
     NORMAL = "normal"
@@ -223,11 +245,16 @@ class TaskPriority(StrEnum):
 
 
 class TaskStatus(StrEnum):
+    RECEIVED = "received"
+    UNDERSTANDING = "understanding"
     QUEUED = "queued"
     PLANNING = "planning"
+    WAITING_APPROVAL = "waiting_approval"
     AWAITING_APPROVAL = "awaiting_approval"
     EXECUTING = "executing"
     VERIFYING = "verifying"
+    RECOVERING = "recovering"
+    PAUSED = "paused"
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLING = "cancelling"
@@ -250,34 +277,6 @@ class TaskStep(BaseModel):
     status: TaskStatus
     tool_call_id: ContractId | None = Field(default=None)
     verification: VerificationStatus
-
-
-class Task(BaseModel):
-
-    model_config = ConfigDict(extra="forbid")
-
-    schema_version: SchemaVersion
-    task_id: ContractId
-    status: TaskStatus
-    priority: TaskPriority
-    locale: LocaleCode
-    prompt: str = Field(min_length=1, max_length=8000)
-    steps: list[TaskStep]
-    result_summary: str | None = Field(default=None, max_length=4000)
-    error: IvyError | None = Field(default=None)
-    created_at: IsoTimestamp
-    updated_at: IsoTimestamp
-
-
-class TaskUpdatedEvent(BaseModel):
-
-    model_config = ConfigDict(extra="forbid")
-
-    event_type: Literal["task.updated"]
-    task: Task
-
-
-JsonMap = dict[str, Any]
 
 
 class ToolTarget(StrEnum):
@@ -306,14 +305,6 @@ class ToolCall(BaseModel):
     created_at: IsoTimestamp
 
 
-class ToolCallRequestedEvent(BaseModel):
-
-    model_config = ConfigDict(extra="forbid")
-
-    event_type: Literal["tool.call_requested"]
-    tool_call: ToolCall
-
-
 class ToolResultStatus(StrEnum):
     SUCCEEDED = "succeeded"
     FAILED = "failed"
@@ -338,6 +329,50 @@ class ToolResult(BaseModel):
     error: IvyError | None = Field(default=None)
     duration_ms: int = Field(ge=0)
     completed_at: IsoTimestamp
+
+
+class Task(BaseModel):
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: SchemaVersion
+    task_id: ContractId
+    status: TaskStatus
+    priority: TaskPriority
+    locale: LocaleCode
+    prompt: str = Field(min_length=1, max_length=8000)
+    steps: list[TaskStep]
+    parsed_intent: JsonMap | None = Field(default=None)
+    plan: list[PlanStep] | None = Field(default=None)
+    current_step_id: ContractId | None = Field(default=None)
+    completed_steps: list[ContractId] | None = Field(default=None)
+    tool_calls: list[ToolCall] | None = Field(default=None)
+    approval_status: str | None = Field(default=None, max_length=64)
+    checkpoint_id: str | None = Field(default=None, max_length=128)
+    results: list[ToolResult] | None = Field(default=None)
+    verification_evidence: list[JsonMap] | None = Field(default=None)
+    execution_mode: str | None = Field(default=None, max_length=64)
+    idempotency_key: str | None = Field(default=None, max_length=128)
+    result_summary: str | None = Field(default=None, max_length=4000)
+    error: IvyError | None = Field(default=None)
+    created_at: IsoTimestamp
+    updated_at: IsoTimestamp
+
+
+class TaskUpdatedEvent(BaseModel):
+
+    model_config = ConfigDict(extra="forbid")
+
+    event_type: Literal["task.updated"]
+    task: Task
+
+
+class ToolCallRequestedEvent(BaseModel):
+
+    model_config = ConfigDict(extra="forbid")
+
+    event_type: Literal["tool.call_requested"]
+    tool_call: ToolCall
 
 
 class ToolResultRecordedEvent(BaseModel):
@@ -560,6 +595,42 @@ class CredentialSource(StrEnum):
     UNCONFIGURED = "unconfigured"
 
 
+class MemoryCategory(StrEnum):
+    USER_PREFERENCES = "user_preferences"
+    CONVERSATION_HISTORY = "conversation_history"
+    TASK_HISTORY = "task_history"
+    LONG_TERM_FACTS = "long_term_facts"
+    TEMPORARY_CONTEXT = "temporary_context"
+
+
+class MemoryEntry(BaseModel):
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: SchemaVersion
+    memory_id: ContractId
+    category: MemoryCategory
+    memory_key: str = Field(min_length=1, max_length=128)
+    content: str = Field(min_length=1, max_length=4000)
+    metadata: JsonMap | None = Field(default=None)
+    source: str = Field(min_length=1, max_length=64)
+    user_confirmed: bool
+    expires_at: IsoTimestamp | None = Field(default=None)
+    created_at: IsoTimestamp
+    updated_at: IsoTimestamp
+
+
+class MemorySettings(BaseModel):
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: SchemaVersion
+    memory_enabled: bool
+    capture_conversation_history: bool
+    capture_task_history: bool
+    updated_at: IsoTimestamp
+
+
 class ProviderId(StrEnum):
     OPENAI = "openai"
     ELEVENLABS = "elevenlabs"
@@ -693,6 +764,7 @@ __all__ = [
     "SchemaVersion",
     "ApprovalDecision",
     "ApprovalDecidedEvent",
+    "JsonMap",
     "ToolRiskLevel",
     "ApprovalRequest",
     "ApprovalRequestedEvent",
@@ -709,18 +781,18 @@ __all__ = [
     "IvyError",
     "RuntimeErrorEvent",
     "LocaleCode",
+    "PlanStep",
     "TaskPriority",
     "TaskStatus",
     "VerificationStatus",
     "TaskStep",
-    "Task",
-    "TaskUpdatedEvent",
-    "JsonMap",
     "ToolTarget",
     "ToolCall",
-    "ToolCallRequestedEvent",
     "ToolResultStatus",
     "ToolResult",
+    "Task",
+    "TaskUpdatedEvent",
+    "ToolCallRequestedEvent",
     "ToolResultRecordedEvent",
     "VisemeId",
     "VoiceVisemeCue",
@@ -741,6 +813,9 @@ __all__ = [
     "AudioDeviceInfo",
     "CreateTaskRequest",
     "CredentialSource",
+    "MemoryCategory",
+    "MemoryEntry",
+    "MemorySettings",
     "ProviderId",
     "ProviderConfigStatus",
     "RuntimeCapabilities",
