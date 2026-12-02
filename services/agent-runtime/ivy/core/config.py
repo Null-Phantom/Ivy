@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlparse
 
 from ivy_contracts import LocaleCode, VoiceGender
 from pydantic import Field, SecretStr, field_validator
@@ -30,6 +31,9 @@ class RuntimeSettings(BaseSettings):
     ipc_token: SecretStr = Field(default=SecretStr(""))
 
     sqlite_path: Path = Path("./data/ivy.db")
+    host_bridge_url: str | None = None
+    host_bridge_token: SecretStr = Field(default=SecretStr(""))
+    automation_workspace_root: Path = Path("./data/workspace")
 
     # Privacy defaults: never persist raw mic audio or screenshots unless explicitly enabled.
     store_audio_debug: bool = False
@@ -51,3 +55,14 @@ class RuntimeSettings(BaseSettings):
                 f"got '{value}'"
             )
         return normalized
+
+    @field_validator("host_bridge_url")
+    @classmethod
+    def enforce_loopback_host_bridge(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        parsed = urlparse(value.strip())
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme not in ("http", "https") or host not in LOOPBACK_HOSTS:
+            raise ValueError(f"IVY_HOST_BRIDGE_URL must use loopback http(s), got '{value}'")
+        return value.strip().rstrip("/")

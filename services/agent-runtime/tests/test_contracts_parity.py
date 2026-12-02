@@ -11,15 +11,23 @@ from ivy_contracts import (
     AppEventEnvelope,
     ApprovalDecision,
     ApprovalRequest,
+    AudioDeviceInfo,
     CreateTaskRequest,
     IvyError,
     PermissionSnapshot,
     RuntimeCapabilities,
     RuntimeHealth,
+    ScreenCaptureFrame,
     Task,
     ToolCall,
     ToolResult,
+    ToolSpecSummary,
+    UiElementNode,
+    VoiceLipSyncFrame,
+    VoiceMetrics,
     VoiceSession,
+    VoiceTranscript,
+    WindowInfo,
 )
 from jsonschema import Draft202012Validator
 from pydantic import BaseModel, ValidationError
@@ -55,9 +63,25 @@ MODELS: dict[str, tuple[type[BaseModel], str]] = {
         ApprovalDecision,
         "https://ivy.local/contracts/v1/schemas/approval.schema.json#/$defs/ApprovalDecision",
     ),
+    "AudioDeviceInfo": (
+        AudioDeviceInfo,
+        "https://ivy.local/contracts/v1/schemas/voice-session.schema.json#/$defs/AudioDeviceInfo",
+    ),
+    "VoiceLipSyncFrame": (
+        VoiceLipSyncFrame,
+        "https://ivy.local/contracts/v1/schemas/voice-session.schema.json#/$defs/VoiceLipSyncFrame",
+    ),
+    "VoiceMetrics": (
+        VoiceMetrics,
+        "https://ivy.local/contracts/v1/schemas/voice-session.schema.json#/$defs/VoiceMetrics",
+    ),
     "VoiceSession": (
         VoiceSession,
         "https://ivy.local/contracts/v1/schemas/voice-session.schema.json#/$defs/VoiceSession",
+    ),
+    "VoiceTranscript": (
+        VoiceTranscript,
+        "https://ivy.local/contracts/v1/schemas/voice-session.schema.json#/$defs/VoiceTranscript",
     ),
     "IvyError": (
         IvyError,
@@ -74,6 +98,22 @@ MODELS: dict[str, tuple[type[BaseModel], str]] = {
     "RuntimeCapabilities": (
         RuntimeCapabilities,
         "https://ivy.local/contracts/v1/schemas/runtime.schema.json#/$defs/RuntimeCapabilities",
+    ),
+    "WindowInfo": (
+        WindowInfo,
+        "https://ivy.local/contracts/v1/schemas/automation.schema.json#/$defs/WindowInfo",
+    ),
+    "UiElementNode": (
+        UiElementNode,
+        "https://ivy.local/contracts/v1/schemas/automation.schema.json#/$defs/UiElementNode",
+    ),
+    "ScreenCaptureFrame": (
+        ScreenCaptureFrame,
+        "https://ivy.local/contracts/v1/schemas/automation.schema.json#/$defs/ScreenCaptureFrame",
+    ),
+    "ToolSpecSummary": (
+        ToolSpecSummary,
+        "https://ivy.local/contracts/v1/schemas/automation.schema.json#/$defs/ToolSpecSummary",
     ),
 }
 

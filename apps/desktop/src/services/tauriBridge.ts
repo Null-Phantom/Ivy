@@ -3,19 +3,36 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { z } from "zod";
 import {
   AppEventEnvelopeSchema,
+  AudioDeviceInfoSchema,
+  DesktopAutomationCapabilitySchema,
   PermissionSnapshotSchema,
   ProviderKeyStatusSchema,
   RuntimeCapabilitiesSchema,
   RuntimeStatusSchema,
   TaskSchema,
+  ToolSpecSummarySchema,
+  VoiceMetricsSchema,
+  VoiceSessionSchema,
   type AppEventEnvelope,
+  type AudioDeviceInfo,
+  type DesktopAutomationCapability,
+  type PermissionScope,
   type PermissionSnapshot,
   type ProviderKeyStatus,
   type RuntimeCapabilities,
   type RuntimeStatus,
   type Task,
+  type ToolSpecSummary,
+  type VoiceMetrics,
+  type VoiceSession,
 } from "../types/runtime.js";
-import type { ApprovalOutcome, LocaleCode, TaskPriority } from "@ivy/contracts";
+import type {
+  ApprovalOutcome,
+  LocaleCode,
+  TaskPriority,
+  VoiceGender,
+  VoiceProviderKind,
+} from "@ivy/contracts";
 
 export function isTauriHostAvailable(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -37,6 +54,32 @@ export async function fetchPermissionSnapshot(): Promise<PermissionSnapshot | nu
   if (!isTauriHostAvailable()) return null;
   const raw = await invoke<unknown>("get_permission_snapshot");
   return PermissionSnapshotSchema.parse(raw);
+}
+
+export async function setPermissionEnabled(
+  scope: PermissionScope,
+  enabled: boolean,
+): Promise<PermissionSnapshot | null> {
+  if (!isTauriHostAvailable()) return null;
+  const raw = await invoke<unknown>("set_permission_enabled", { scope, enabled });
+  return PermissionSnapshotSchema.parse(raw);
+}
+
+export async function openOsPermissionSettings(scope: PermissionScope): Promise<void> {
+  if (!isTauriHostAvailable()) return;
+  await invoke<unknown>("open_os_permission_settings", { scope });
+}
+
+export async function fetchDesktopAutomationCapability(): Promise<DesktopAutomationCapability | null> {
+  if (!isTauriHostAvailable()) return null;
+  const raw = await invoke<unknown>("get_desktop_automation_capability");
+  return DesktopAutomationCapabilitySchema.parse(raw);
+}
+
+export async function fetchRegisteredTools(): Promise<ToolSpecSummary[]> {
+  if (!isTauriHostAvailable()) return [];
+  const raw = await invoke<unknown>("list_tools");
+  return z.array(ToolSpecSummarySchema).parse(raw);
 }
 
 export async function fetchCapabilities(): Promise<RuntimeCapabilities | null> {
@@ -150,4 +193,86 @@ export async function subscribeRuntimeEvents(
       onEvent(parsed.data);
     }
   });
+}
+
+export async function subscribeAvatarAudioLevel(
+  onLevel: (level: number) => void,
+): Promise<UnlistenFn | null> {
+  if (!isTauriHostAvailable()) return null;
+  return listen<unknown>("ivy://avatar-audio-level", (event) => {
+    if (typeof event.payload === "number" && Number.isFinite(event.payload)) {
+      onLevel(Math.max(0, Math.min(1, event.payload)));
+    }
+  });
+}
+
+export async function fetchAudioDevices(): Promise<AudioDeviceInfo[]> {
+  if (!isTauriHostAvailable()) return [];
+  const raw = await invoke<unknown>("get_audio_devices");
+  return z.array(AudioDeviceInfoSchema).parse(raw);
+}
+
+export async function fetchVoiceSession(): Promise<VoiceSession | null> {
+  if (!isTauriHostAvailable()) return null;
+  const raw = await invoke<unknown>("get_voice_session");
+  return VoiceSessionSchema.parse(raw);
+}
+
+export async function fetchVoiceMetrics(): Promise<VoiceMetrics | null> {
+  if (!isTauriHostAvailable()) return null;
+  const raw = await invoke<unknown>("get_voice_metrics");
+  return VoiceMetricsSchema.parse(raw);
+}
+
+export async function configureVoiceSession(patch: {
+  locale?: LocaleCode;
+  voice_gender?: VoiceGender;
+  provider?: VoiceProviderKind;
+  wake_word_enabled?: boolean;
+  wake_word_phrase?: string;
+  volume?: number;
+  retain_transcripts?: boolean;
+  input_device_id?: string | null;
+  output_device_id?: string | null;
+}): Promise<VoiceSession | null> {
+  if (!isTauriHostAvailable()) return null;
+  const raw = await invoke<unknown>("configure_voice_session", { payload: patch });
+  return VoiceSessionSchema.parse(raw);
+}
+
+export async function startVoiceSession(params: {
+  wakeListening: boolean;
+  inputDeviceId?: string | null;
+  outputDeviceId?: string | null;
+}): Promise<VoiceSession | null> {
+  if (!isTauriHostAvailable()) return null;
+  const raw = await invoke<unknown>("start_voice_session", {
+    wakeListening: params.wakeListening,
+    inputDeviceId: params.inputDeviceId ?? null,
+    outputDeviceId: params.outputDeviceId ?? null,
+  });
+  return VoiceSessionSchema.parse(raw);
+}
+
+export async function stopVoiceSession(): Promise<VoiceSession | null> {
+  if (!isTauriHostAvailable()) return null;
+  const raw = await invoke<unknown>("stop_voice_session");
+  return VoiceSessionSchema.parse(raw);
+}
+
+export async function setVoiceMuted(muted: boolean): Promise<VoiceSession | null> {
+  if (!isTauriHostAvailable()) return null;
+  const raw = await invoke<unknown>("set_voice_muted", { muted });
+  return VoiceSessionSchema.parse(raw);
+}
+
+export async function interruptVoice(reason?: string): Promise<VoiceSession | null> {
+  if (!isTauriHostAvailable()) return null;
+  const raw = await invoke<unknown>("interrupt_voice", { reason: reason ?? null });
+  return VoiceSessionSchema.parse(raw);
+}
+
+export async function clearVoiceTranscripts(): Promise<void> {
+  if (!isTauriHostAvailable()) return;
+  await invoke<unknown>("clear_voice_transcripts");
 }

@@ -71,6 +71,33 @@
         "session": { "$ref": "../schemas/voice-session.schema.json#/$defs/VoiceSession" }
       }
     },
+    "VoiceTranscriptEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event_type", "transcript"],
+      "properties": {
+        "event_type": { "type": "string", "const": "voice.transcript" },
+        "transcript": { "$ref": "../schemas/voice-session.schema.json#/$defs/VoiceTranscript" }
+      }
+    },
+    "VoiceMetricsEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event_type", "metrics"],
+      "properties": {
+        "event_type": { "type": "string", "const": "voice.metrics" },
+        "metrics": { "$ref": "../schemas/voice-session.schema.json#/$defs/VoiceMetrics" }
+      }
+    },
+    "VoiceLipSyncEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event_type", "frame"],
+      "properties": {
+        "event_type": { "type": "string", "const": "voice.lip_sync" },
+        "frame": { "$ref": "../schemas/voice-session.schema.json#/$defs/VoiceLipSyncFrame" }
+      }
+    },
     "EmergencyStopTriggeredEvent": {
       "type": "object",
       "additionalProperties": false,
@@ -99,6 +126,9 @@
         { "$ref": "#/$defs/ApprovalDecidedEvent" },
         { "$ref": "#/$defs/PermissionSnapshotEvent" },
         { "$ref": "#/$defs/VoiceSessionUpdatedEvent" },
+        { "$ref": "#/$defs/VoiceTranscriptEvent" },
+        { "$ref": "#/$defs/VoiceMetricsEvent" },
+        { "$ref": "#/$defs/VoiceLipSyncEvent" },
         { "$ref": "#/$defs/EmergencyStopTriggeredEvent" },
         { "$ref": "#/$defs/RuntimeErrorEvent" }
       ],

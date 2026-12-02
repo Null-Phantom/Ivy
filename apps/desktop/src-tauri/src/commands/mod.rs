@@ -1,7 +1,8 @@
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, State};
 
-use crate::permissions::PermissionSnapshot;
+use crate::audio::{list_audio_devices, AudioDeviceDto};
+use crate::permissions::{PermissionScope, PermissionSnapshot};
 use crate::platform::{DesktopAutomationCapability, LaunchOutcome};
 use crate::runtime::client::stream_task_events;
 use crate::runtime::{resolve_launcher_config, RuntimeStatus};
@@ -22,7 +23,12 @@ pub async fn restart_sidecar(
     state: State<'_, AppState>,
 ) -> Result<RuntimeStatus, String> {
     state.supervisor.reset_restart_policy().await;
-    let config = resolve_launcher_config(state.sqlite_path.clone()).map_err(|e| e.to_string())?;
+    let config = resolve_launcher_config(state.sqlite_path.clone())
+        .map_err(|e| e.to_string())?
+        .with_host_bridge(
+            state.host_bridge_url.clone(),
+            state.host_bridge_token.clone(),
+        );
     let status = state
         .supervisor
         .start_with_config(&config)
@@ -238,6 +244,7 @@ pub async fn trigger_emergency_stop(
         trimmed
     };
     tracing::warn!(reason = effective, "Emergency stop triggered");
+    state.audio.set_muted(true);
     let snapshot = state.permissions.trigger_emergency_stop(effective);
 
     if let Ok(client) = state.supervisor.client().await {
@@ -245,6 +252,113 @@ pub async fn trigger_emergency_stop(
     }
 
     Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn get_audio_devices() -> Vec<AudioDeviceDto> {
+    list_audio_devices()
+}
+
+#[tauri::command]
+pub async fn get_voice_session(state: State<'_, AppState>) -> Result<Value, String> {
+    let client = state.supervisor.client().await.map_err(|e| e.to_string())?;
+    client.voice_session().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn get_voice_metrics(state: State<'_, AppState>) -> Result<Value, String> {
+    let client = state.supervisor.client().await.map_err(|e| e.to_string())?;
+    client.voice_metrics().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn configure_voice_session(
+    payload: Value,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    if let Some(vol) = payload.get("volume").and_then(|v| v.as_u64()) {
+        state.audio.set_volume(vol.min(100) as u8);
+    }
+    let client = state.supervisor.client().await.map_err(|e| e.to_string())?;
+    client
+        .configure_voice(&payload)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn start_voice_session(
+    wake_listening: bool,
+    input_device_id: Option<String>,
+    output_device_id: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    if state.permissions.is_emergency_stop_active() {
+        return Err("Emergency stop is active; cannot start voice capture.".to_string());
+    }
+    let client = state.supervisor.client().await.map_err(|e| e.to_string())?;
+    let session = client
+        .start_voice(wake_listening)
+        .await
+        .map_err(|e| e.to_string())?;
+    let _ = state
+        .audio
+        .start_duplex(
+            client.ws_voice_audio_url(),
+            client.token().to_string(),
+            input_device_id,
+            output_device_id,
+        )
+        .await;
+    Ok(session)
+}
+
+#[tauri::command]
+pub async fn stop_voice_session(state: State<'_, AppState>) -> Result<Value, String> {
+    state.audio.stop_duplex().await;
+    let client = state.supervisor.client().await.map_err(|e| e.to_string())?;
+    client.stop_voice().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn set_voice_muted(muted: bool, state: State<'_, AppState>) -> Result<Value, String> {
+    state.audio.set_muted(muted);
+    let client = state.supervisor.client().await.map_err(|e| e.to_string())?;
+    client.mute_voice(muted).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn interrupt_voice(
+    reason: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    state.audio.flush_playback();
+    let client = state.supervisor.client().await.map_err(|e| e.to_string())?;
+    client
+        .interrupt_voice(reason.as_deref().unwrap_or("User interrupted voice output"))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn submit_voice_text_turn(
+    text: String,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    let client = state.supervisor.client().await.map_err(|e| e.to_string())?;
+    client
+        .voice_text_turn(&text)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn clear_voice_transcripts(state: State<'_, AppState>) -> Result<Value, String> {
+    let client = state.supervisor.client().await.map_err(|e| e.to_string())?;
+    client
+        .clear_voice_transcripts()
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -259,4 +373,102 @@ pub async fn reset_emergency_stop(
     }
 
     Ok(snapshot)
+}
+
+#[tauri::command]
+pub async fn set_permission_enabled(
+    scope: PermissionScope,
+    enabled: bool,
+    state: State<'_, AppState>,
+) -> Result<PermissionSnapshot, String> {
+    let snapshot = state.permissions.set_user_enabled(scope, enabled);
+    if let Ok(client) = state.supervisor.client().await {
+        if let Ok(val) = serde_json::to_value(&snapshot) {
+            let _ = client.sync_permissions(&val).await;
+        }
+    }
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn open_os_permission_settings(
+    scope: PermissionScope,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = &state;
+        let url = match scope {
+            PermissionScope::Accessibility | PermissionScope::DesktopAutomation => {
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+            }
+            PermissionScope::ScreenObservation => {
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+            }
+            PermissionScope::Microphone | PermissionScope::WakeWord => {
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+            }
+            _ => "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation",
+        };
+        std::process::Command::new("/usr/bin/open")
+            .arg(url)
+            .spawn()
+            .map_err(|e| format!("Failed to open macOS System Settings: {e}"))?;
+        Ok(())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let uri = match scope {
+            PermissionScope::Microphone | PermissionScope::WakeWord => {
+                "ms-settings:privacy-microphone"
+            }
+            PermissionScope::FileRead | PermissionScope::FileWrite => {
+                "ms-settings:privacy-broadfilesystemaccess"
+            }
+            _ => "ms-settings:privacy",
+        };
+        let mut cmd = std::process::Command::new("cmd");
+        cmd.args(["/C", "start", "", uri]);
+        state.platform.configure_background_command(&mut cmd);
+        cmd.spawn()
+            .map_err(|e| format!("Failed to open Windows Settings: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = (scope, state);
+        Err("OS permission deep-links target Windows and macOS only.".to_string())
+    }
+}
+
+#[tauri::command]
+pub async fn list_tools(state: State<'_, AppState>) -> Result<Value, String> {
+    let client = state.supervisor.client().await.map_err(|e| e.to_string())?;
+    client.list_tools().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn execute_tool(
+    tool_name: String,
+    arguments: Value,
+    task_id: Option<String>,
+    approval_granted: Option<bool>,
+    idempotency_key: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    if state.permissions.is_emergency_stop_active() {
+        return Err("Emergency stop is active; cannot execute tools.".to_string());
+    }
+    let client = state.supervisor.client().await.map_err(|e| e.to_string())?;
+    let payload = serde_json::json!({
+        "tool_name": tool_name,
+        "arguments": arguments,
+        "task_id": task_id,
+        "approval_granted": approval_granted.unwrap_or(false),
+        "idempotency_key": idempotency_key,
+    });
+    client
+        .execute_tool(&payload)
+        .await
+        .map_err(|e| e.to_string())
 }

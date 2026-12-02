@@ -47,7 +47,7 @@ async fn spawns_authenticates_streams_and_cleanly_shuts_down_python_sidecar() {
     assert_eq!(health.host_bound, "127.0.0.1");
 
     let caps = client.capabilities().await.expect("capabilities");
-    assert_eq!(caps["phase"], "phase-2");
+    assert_eq!(caps["phase"], "phase-5");
 
     // 3. Create task + receive live WebSocket events over authenticated WS connection.
     let created = client

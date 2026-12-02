@@ -121,10 +121,76 @@
       "provider": "unconfigured",
       "wake_word_enabled": false,
       "wake_word_phrase": "Hey Ivy",
+      "wake_word_engine": "push_to_talk_only",
       "barge_in_supported": true,
       "active_mic_capture": false,
+      "muted": false,
+      "volume": 85,
+      "retain_transcripts": false,
+      "input_device_id": null,
+      "output_device_id": null,
+      "error_message": null,
       "started_at": "2026-12-01T10:00:00Z",
       "updated_at": "2026-12-01T10:00:00Z"
+    }
+  ],
+  "VoiceMetrics": [
+    {
+      "schema_version": "1.0.0",
+      "wake_detection_ms": 18.4,
+      "stt_latency_ms": 210.5,
+      "time_to_first_response_ms": 420.0,
+      "time_to_first_audio_ms": 510.2,
+      "end_to_end_ms": 840.7,
+      "interruption_latency_ms": 1.2,
+      "audio_dropouts": 0,
+      "idle_cloud_bytes_sent": 0,
+      "measured_at": "2026-12-01T10:00:05Z"
+    }
+  ],
+  "VoiceTranscript": [
+    {
+      "schema_version": "1.0.0",
+      "turn_id": "turn_01",
+      "role": "user",
+      "text": "Namaste Ivy, aaj ka weather kaisa hai?",
+      "detected_locale": "hi-Latn",
+      "is_final": true,
+      "timestamp": "2026-12-01T10:00:02Z"
+    }
+  ],
+  "VoiceLipSyncFrame": [
+    {
+      "schema_version": "1.0.0",
+      "turn_id": "turn_01",
+      "chunk_sequence": 0,
+      "sample_rate": 16000,
+      "chunk_duration_ms": 120.0,
+      "rms_level": 0.64,
+      "visemes": [
+        {
+          "offset_ms": 0.0,
+          "duration_ms": 60.0,
+          "viseme": "aa",
+          "intensity": 0.64
+        },
+        {
+          "offset_ms": 60.0,
+          "duration_ms": 60.0,
+          "viseme": "mbp",
+          "intensity": 0.58
+        }
+      ],
+      "is_final": false,
+      "timestamp": "2026-12-01T10:00:02Z"
+    }
+  ],
+  "AudioDeviceInfo": [
+    {
+      "device_id": "dev_default_mic",
+      "name": "MacBook Pro Microphone",
+      "kind": "input",
+      "is_default": true
     }
   ],
   "IvyError": [
@@ -185,6 +251,57 @@
         }
       ],
       "captured_at": "2026-12-01T10:00:00Z"
+    }
+  ],
+  "WindowInfo": [
+    {
+      "window_id": "win_1024",
+      "app_name": "Notes",
+      "process_name": "Notes",
+      "pid": 1024,
+      "title": "Daily Notes",
+      "bounds": { "x": 120, "y": 80, "width": 960, "height": 720 },
+      "is_focused": true
+    }
+  ],
+  "UiElementNode": [
+    {
+      "element_id": "el_001",
+      "role": "AXButton",
+      "name": "New Note",
+      "value": null,
+      "enabled": true,
+      "focused": false,
+      "bounds": { "x": 140, "y": 110, "width": 88, "height": 28 },
+      "depth": 2,
+      "locator_hint": "role=AXButton name='New Note'"
+    }
+  ],
+  "ScreenCaptureFrame": [
+    {
+      "schema_version": "1.0.0",
+      "width": 1280,
+      "height": 720,
+      "mime_type": "image/png",
+      "base64_png": "iVBORw0KGgo=",
+      "persisted": false,
+      "captured_at": "2026-12-01T10:00:00Z"
+    }
+  ],
+  "ToolSpecSummary": [
+    {
+      "schema_version": "1.0.0",
+      "tool_name": "desktop.get_active_window",
+      "description": "Inspect the currently active desktop application and window metadata.",
+      "target": "desktop_ui",
+      "risk_level": "read_only",
+      "required_permission": "accessibility",
+      "requires_approval": false,
+      "default_timeout_ms": 5000,
+      "verification_strategy": "Confirm returned WindowInfo matches a non-empty app/process with is_focused=true.",
+      "error_codes": ["permission_denied", "tool_execution_failed", "emergency_stop"],
+      "input_schema": { "type": "object", "properties": {}, "additionalProperties": false },
+      "output_schema": { "type": "object", "required": ["window_id", "app_name"] }
     }
   ]
 }

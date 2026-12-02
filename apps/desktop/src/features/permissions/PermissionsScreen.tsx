@@ -1,4 +1,13 @@
-import { Accessibility, Bell, Bot, Eye, Mic, RefreshCw, ShieldAlert } from "lucide-react";
+import {
+  Accessibility,
+  Bell,
+  Bot,
+  ExternalLink,
+  Eye,
+  Mic,
+  RefreshCw,
+  ShieldAlert,
+} from "lucide-react";
 import {
   Button,
   Card,
@@ -9,10 +18,19 @@ import {
   ErrorState,
   LoadingState,
   StatusBadge,
+  Switch,
   type StatusTone,
 } from "@ivy/ui";
 import type { PermissionEntry, PermissionScope } from "@ivy/contracts";
 import { useAppStore } from "../../stores/useAppStore.js";
+
+const OS_SETTINGS_SCOPES = new Set<PermissionScope>([
+  "microphone",
+  "wake_word",
+  "screen_observation",
+  "accessibility",
+  "desktop_automation",
+]);
 
 interface PermissionCategorySpec {
   id: string;
@@ -80,7 +98,10 @@ export function PermissionsScreen() {
     runtimeLoading,
     runtimeError,
     permissions,
+    desktopCapability,
     refreshHostState,
+    togglePermissionScope,
+    openOsSettings,
     activateEmergencyStop,
     clearEmergencyStop,
   } = useAppStore();
@@ -147,6 +168,30 @@ export function PermissionsScreen() {
         </Card>
       ) : null}
 
+      {inTauri && desktopCapability ? (
+        <Card>
+          <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
+            <div>
+              <CardTitle className="text-sm">
+                Native Desktop Adapter ({desktopCapability.platform})
+              </CardTitle>
+              <CardDescription>{desktopCapability.note}</CardDescription>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusBadge tone={desktopCapability.accessibility_granted ? "good" : "warn"}>
+                AX / UIA: {desktopCapability.accessibility_granted ? "granted" : "pending"}
+              </StatusBadge>
+              <StatusBadge tone={desktopCapability.screen_capture_granted ? "good" : "warn"}>
+                Screen: {desktopCapability.screen_capture_granted ? "granted" : "pending"}
+              </StatusBadge>
+              <StatusBadge tone={desktopCapability.execution_enabled ? "active" : "neutral"}>
+                {desktopCapability.execution_enabled ? "Bridge Ready" : "Read-Only / Pending"}
+              </StatusBadge>
+            </div>
+          </CardHeader>
+        </Card>
+      ) : null}
+
       {runtimeLoading ? (
         <LoadingState
           title="Querying desktop runtime permissions"
@@ -202,6 +247,25 @@ export function PermissionsScreen() {
                           <StatusBadge tone={toneForEntry(entry, inTauri)}>
                             {entry?.active_now ? "active now" : label}
                           </StatusBadge>
+                          {inTauri && entry?.os_state === "granted" ? (
+                            <Switch
+                              aria-label={`Toggle ${scope}`}
+                              checked={entry.user_enabled}
+                              disabled={Boolean(permissions?.emergency_stop_active)}
+                              onCheckedChange={(checked) =>
+                                void togglePermissionScope(scope, checked)
+                              }
+                            />
+                          ) : inTauri && OS_SETTINGS_SCOPES.has(scope) ? (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => void openOsSettings(scope)}
+                            >
+                              <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                              Open OS Settings
+                            </Button>
+                          ) : null}
                         </div>
                       </div>
                     );

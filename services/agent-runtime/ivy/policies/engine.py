@@ -52,6 +52,8 @@ class PolicyEngine:
         self,
         tool_call: ToolCall,
         permissions: PermissionSnapshot,
+        required_permissions: tuple[PermissionScope, ...] | list[PermissionScope] | None = None,
+        approval_granted: bool = False,
     ) -> PolicyDecision:
         if permissions.emergency_stop_active:
             return PolicyDecision(
@@ -68,8 +70,12 @@ class PolicyEngine:
                 error_code=ErrorCode.POLICY_BLOCKED,
             )
 
-        required_scope = self._required_scope(tool_call)
-        if required_scope is not None:
+        scopes_to_check = (
+            list(required_permissions)
+            if required_permissions is not None
+            else ([scope] if (scope := self._required_scope(tool_call)) is not None else [])
+        )
+        for required_scope in scopes_to_check:
             entry = next(
                 (item for item in permissions.entries if item.scope == required_scope),
                 None,
@@ -90,9 +96,13 @@ class PolicyEngine:
                     error_code=ErrorCode.PERMISSION_DENIED,
                 )
 
-        if tool_call.requires_approval or tool_call.risk_level in (
-            ToolRiskLevel.EXTERNAL_SENSITIVE,
-            ToolRiskLevel.DESTRUCTIVE,
+        if not approval_granted and (
+            tool_call.requires_approval
+            or tool_call.risk_level
+            in (
+                ToolRiskLevel.EXTERNAL_SENSITIVE,
+                ToolRiskLevel.DESTRUCTIVE,
+            )
         ):
             return PolicyDecision(
                 decision="require_approval",
@@ -107,6 +117,14 @@ class PolicyEngine:
 
     @staticmethod
     def _required_scope(tool_call: ToolCall) -> PermissionScope | None:
+        if tool_call.tool_name == "desktop.capture_screen":
+            return PermissionScope.SCREEN_OBSERVATION
+        if tool_call.tool_name in (
+            "desktop.find_element",
+            "desktop.list_windows",
+            "desktop.get_active_window",
+        ):
+            return PermissionScope.ACCESSIBILITY
         if tool_call.target == ToolTarget.FILESYSTEM and tool_call.risk_level == (
             ToolRiskLevel.READ_ONLY
         ):

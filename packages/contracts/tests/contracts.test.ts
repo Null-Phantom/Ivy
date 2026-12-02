@@ -8,15 +8,23 @@ import {
   AppEventEnvelopeSchema,
   ApprovalDecisionSchema,
   ApprovalRequestSchema,
+  AudioDeviceInfoSchema,
   CreateTaskRequestSchema,
   IvyErrorSchema,
   PermissionSnapshotSchema,
   RuntimeCapabilitiesSchema,
   RuntimeHealthSchema,
+  ScreenCaptureFrameSchema,
   TaskSchema,
   ToolCallSchema,
   ToolResultSchema,
+  ToolSpecSummarySchema,
+  UiElementNodeSchema,
+  VoiceLipSyncFrameSchema,
+  VoiceMetricsSchema,
   VoiceSessionSchema,
+  VoiceTranscriptSchema,
+  WindowInfoSchema,
 } from "../generated/ts/index.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -39,11 +47,19 @@ const zodSchemas = {
   PermissionSnapshot: PermissionSnapshotSchema,
   ApprovalRequest: ApprovalRequestSchema,
   ApprovalDecision: ApprovalDecisionSchema,
+  AudioDeviceInfo: AudioDeviceInfoSchema,
+  VoiceLipSyncFrame: VoiceLipSyncFrameSchema,
+  VoiceMetrics: VoiceMetricsSchema,
   VoiceSession: VoiceSessionSchema,
+  VoiceTranscript: VoiceTranscriptSchema,
   IvyError: IvyErrorSchema,
   AppEventEnvelope: AppEventEnvelopeSchema,
   RuntimeHealth: RuntimeHealthSchema,
   RuntimeCapabilities: RuntimeCapabilitiesSchema,
+  WindowInfo: WindowInfoSchema,
+  UiElementNode: UiElementNodeSchema,
+  ScreenCaptureFrame: ScreenCaptureFrameSchema,
+  ToolSpecSummary: ToolSpecSummarySchema,
 } as const;
 
 const schemaUrls: Record<keyof typeof zodSchemas, string> = {
@@ -58,14 +74,29 @@ const schemaUrls: Record<keyof typeof zodSchemas, string> = {
     "https://ivy.local/contracts/v1/schemas/approval.schema.json#/$defs/ApprovalRequest",
   ApprovalDecision:
     "https://ivy.local/contracts/v1/schemas/approval.schema.json#/$defs/ApprovalDecision",
+  AudioDeviceInfo:
+    "https://ivy.local/contracts/v1/schemas/voice-session.schema.json#/$defs/AudioDeviceInfo",
+  VoiceLipSyncFrame:
+    "https://ivy.local/contracts/v1/schemas/voice-session.schema.json#/$defs/VoiceLipSyncFrame",
+  VoiceMetrics:
+    "https://ivy.local/contracts/v1/schemas/voice-session.schema.json#/$defs/VoiceMetrics",
   VoiceSession:
     "https://ivy.local/contracts/v1/schemas/voice-session.schema.json#/$defs/VoiceSession",
+  VoiceTranscript:
+    "https://ivy.local/contracts/v1/schemas/voice-session.schema.json#/$defs/VoiceTranscript",
   IvyError: "https://ivy.local/contracts/v1/schemas/error.schema.json#/$defs/IvyError",
   AppEventEnvelope:
     "https://ivy.local/contracts/v1/events/app-event.schema.json#/$defs/AppEventEnvelope",
   RuntimeHealth: "https://ivy.local/contracts/v1/schemas/runtime.schema.json#/$defs/RuntimeHealth",
   RuntimeCapabilities:
     "https://ivy.local/contracts/v1/schemas/runtime.schema.json#/$defs/RuntimeCapabilities",
+  WindowInfo: "https://ivy.local/contracts/v1/schemas/automation.schema.json#/$defs/WindowInfo",
+  UiElementNode:
+    "https://ivy.local/contracts/v1/schemas/automation.schema.json#/$defs/UiElementNode",
+  ScreenCaptureFrame:
+    "https://ivy.local/contracts/v1/schemas/automation.schema.json#/$defs/ScreenCaptureFrame",
+  ToolSpecSummary:
+    "https://ivy.local/contracts/v1/schemas/automation.schema.json#/$defs/ToolSpecSummary",
 };
 
 function createAjvValidator(): Ajv2020 {

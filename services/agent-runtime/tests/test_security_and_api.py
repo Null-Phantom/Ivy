@@ -76,7 +76,7 @@ def test_all_v1_endpoints_require_ipc_auth_and_report_health(tmp_path: Path) -> 
 
         caps = client.get("/v1/capabilities", headers=auth)
         assert caps.status_code == 200
-        assert caps.json()["phase"] == "phase-2"
+        assert caps.json()["phase"] == "phase-5"
         assert caps.json()["ai_planner_enabled"] is False
 
         sync_resp = client.post(

@@ -15,11 +15,20 @@ import {
   StatusBadge,
   Switch,
 } from "@ivy/ui";
-import type { LocaleCode } from "@ivy/contracts";
+import type { LocaleCode, VoiceProviderKind } from "@ivy/contracts";
 import type { IvyThemeMode } from "@ivy/design-tokens";
+import { clearVoiceTranscripts, configureVoiceSession } from "../../services/tauriBridge.js";
 import { useAppStore } from "../../stores/useAppStore.js";
+import { useAssistantStore } from "../../stores/useAssistantStore.js";
 import { useSettingsStore } from "../../stores/useSettingsStore.js";
-import type { AppRoute, SettingsCategory } from "../../types/ui.js";
+import { AVATAR_ASSETS } from "../../features/avatar/avatarConfig.js";
+import type {
+  AppRoute,
+  AvatarQualityPreset,
+  AvatarSizePreset,
+  IvySettingsState,
+  SettingsCategory,
+} from "../../types/ui.js";
 
 const SETTINGS_CATEGORIES: Array<{
   id: SettingsCategory;
@@ -28,14 +37,14 @@ const SETTINGS_CATEGORIES: Array<{
 }> = [
   { id: "general", label: "General", integration: "active" },
   { id: "appearance", label: "Appearance", integration: "active" },
-  { id: "voice", label: "Voice", integration: "pending" },
-  { id: "wake-word", label: "Wake word", integration: "pending" },
-  { id: "avatar", label: "Avatar", integration: "pending" },
+  { id: "voice", label: "Voice", integration: "active" },
+  { id: "wake-word", label: "Wake word", integration: "active" },
+  { id: "avatar", label: "Avatar", integration: "active" },
   { id: "language", label: "Language", integration: "active" },
   { id: "privacy", label: "Privacy", integration: "active" },
   { id: "permissions", label: "Permissions", integration: "active" },
-  { id: "ai-provider", label: "AI provider", integration: "pending" },
-  { id: "automation", label: "Automation", integration: "pending" },
+  { id: "ai-provider", label: "AI provider", integration: "active" },
+  { id: "automation", label: "Automation", integration: "active" },
   { id: "notifications", label: "Notifications", integration: "pending" },
   { id: "advanced", label: "Advanced", integration: "active" },
   { id: "about", label: "About Ivy", integration: "active" },
@@ -44,21 +53,18 @@ const SETTINGS_CATEGORIES: Array<{
 interface SettingRowProps {
   title: string;
   description: string;
-  badge?: "Local Preference" | "Backend Pending" | "Runtime Readout";
+  badge?: "Local Preference" | "Backend Pending" | "Runtime Readout" | "Live Runtime";
   control: ReactNode;
 }
 
 function SettingRow({ title, description, badge, control }: SettingRowProps) {
+  const tone = badge === "Backend Pending" ? "warn" : badge === "Live Runtime" ? "good" : "neutral";
   return (
     <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[var(--ivy-border)] bg-[var(--ivy-surface-elevated)] px-4 py-3.5">
       <div className="min-w-0 flex-1 space-y-0.5">
         <div className="flex flex-wrap items-center gap-2">
           <p className="text-sm font-medium text-[var(--ivy-text-primary)]">{title}</p>
-          {badge ? (
-            <StatusBadge tone={badge === "Backend Pending" ? "warn" : "neutral"}>
-              {badge}
-            </StatusBadge>
-          ) : null}
+          {badge ? <StatusBadge tone={tone}>{badge}</StatusBadge> : null}
         </div>
         <p className="text-xs text-[var(--ivy-text-secondary)]">{description}</p>
       </div>
@@ -76,12 +82,34 @@ export function SettingsScreen() {
     runtime,
     inTauri,
     providerKeys,
+    audioDevices,
     saveKeychainSecret,
     deleteKeychainSecret,
     restartSidecar,
   } = useAppStore();
+  const voiceSession = useAssistantStore((s) => s.voiceSession);
+  const avatarMetrics = useAssistantStore((s) => s.avatarMetrics);
+  const setVolume = useAssistantStore((s) => s.setVolume);
   const [selectedKeyProvider, setSelectedKeyProvider] = useState("openai");
   const [keyDraft, setKeyDraft] = useState("");
+  const runtimeConnected = Boolean(inTauri && runtime?.running);
+
+  const updateVoiceSetting = (
+    uiPatch: Partial<IvySettingsState>,
+    runtimePatch: Parameters<typeof configureVoiceSession>[0],
+  ) => {
+    updateSettings(uiPatch);
+    if (runtimeConnected) {
+      void configureVoiceSession(runtimePatch).catch((err: unknown) => {
+        pushToast({
+          title: "Voice Configuration Failed",
+          description:
+            err instanceof Error ? err.message : "Could not sync voice setting to runtime.",
+          tone: "error",
+        });
+      });
+    }
+  };
 
   const currentMeta = SETTINGS_CATEGORIES.find((c) => c.id === activeCategory)!;
 
@@ -245,12 +273,15 @@ export function SettingsScreen() {
               <>
                 <SettingRow
                   title="Voice persona"
-                  description="Default natural female voice with male voice alternative (Phase 2 TTS/Realtime)."
-                  badge="Backend Pending"
+                  description="Warm, natural female voice by default with male voice alternative."
+                  badge="Live Runtime"
                   control={
                     <Select
                       value={settings.voiceGender}
-                      onValueChange={(v) => updateSettings({ voiceGender: v as "female" | "male" })}
+                      onValueChange={(v) => {
+                        const gender = v as "female" | "male";
+                        updateVoiceSetting({ voiceGender: gender }, { voice_gender: gender });
+                      }}
                     >
                       <SelectTrigger className="w-40" aria-label="Voice persona">
                         <SelectValue />
@@ -263,9 +294,98 @@ export function SettingsScreen() {
                   }
                 />
                 <SettingRow
+                  title="Output volume"
+                  description="Controls local speaker playback gain across streaming responses."
+                  badge="Live Runtime"
+                  control={
+                    <div className="flex w-44 items-center gap-2">
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={settings.outputVolume}
+                        aria-label="Settings output volume"
+                        onChange={(e) => {
+                          const vol = Number(e.target.value);
+                          setVolume(vol);
+                          updateVoiceSetting({ outputVolume: vol }, { volume: vol });
+                        }}
+                        className="h-1.5 w-full cursor-pointer accent-[var(--ivy-accent)]"
+                      />
+                      <span className="w-9 text-right text-xs tabular-nums text-[var(--ivy-text-secondary)]">
+                        {settings.outputVolume}%
+                      </span>
+                    </div>
+                  }
+                />
+                <SettingRow
+                  title="Microphone input device"
+                  description="Captured locally via OS audio runtime at 16 kHz mono PCM16."
+                  badge="Live Runtime"
+                  control={
+                    <Select
+                      value={settings.inputDeviceId ?? "__default__"}
+                      onValueChange={(v) => {
+                        const deviceId = v === "__default__" ? null : v;
+                        updateVoiceSetting(
+                          { inputDeviceId: deviceId },
+                          { input_device_id: deviceId },
+                        );
+                      }}
+                    >
+                      <SelectTrigger className="w-52" aria-label="Microphone input device">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__default__">System Default Mic</SelectItem>
+                        {audioDevices
+                          .filter((d) => d.kind === "input")
+                          .map((device) => (
+                            <SelectItem key={device.device_id} value={device.device_id}>
+                              {device.name}
+                              {device.is_default ? " (Default)" : ""}
+                            </SelectItem>
+                          ))}
+                      </SelectContent>
+                    </Select>
+                  }
+                />
+                <SettingRow
+                  title="Speaker output device"
+                  description="Low-latency streaming audio playback destination."
+                  badge="Live Runtime"
+                  control={
+                    <Select
+                      value={settings.outputDeviceId ?? "__default__"}
+                      onValueChange={(v) => {
+                        const deviceId = v === "__default__" ? null : v;
+                        updateVoiceSetting(
+                          { outputDeviceId: deviceId },
+                          { output_device_id: deviceId },
+                        );
+                      }}
+                    >
+                      <SelectTrigger className="w-52" aria-label="Speaker output device">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__default__">System Default Output</SelectItem>
+                        {audioDevices
+                          .filter((d) => d.kind === "output")
+                          .map((device) => (
+                            <SelectItem key={device.device_id} value={device.device_id}>
+                              {device.name}
+                              {device.is_default ? " (Default)" : ""}
+                            </SelectItem>
+                          ))}
+                      </SelectContent>
+                    </Select>
+                  }
+                />
+                <SettingRow
                   title="Allow voice interruptions (barge-in)"
-                  description="Stop Ivy speaking immediately when you start speaking."
-                  badge="Backend Pending"
+                  description="Stop Ivy speaking immediately when you start speaking or click Interrupt."
+                  badge="Live Runtime"
                   control={
                     <Switch
                       aria-label="Allow voice interruptions"
@@ -281,58 +401,141 @@ export function SettingsScreen() {
               <>
                 <SettingRow
                   title="Enable local wake word"
-                  description="Listen locally on-device for the wake phrase without cloud streaming."
-                  badge="Backend Pending"
+                  description="Process microphone frames on-device only. Zero audio streams to cloud providers while waiting."
+                  badge="Live Runtime"
                   control={
                     <Switch
                       aria-label="Enable local wake word"
                       checked={settings.wakeWordEnabled}
-                      onCheckedChange={(v) => updateSettings({ wakeWordEnabled: v })}
+                      onCheckedChange={(v) =>
+                        updateVoiceSetting({ wakeWordEnabled: v }, { wake_word_enabled: v })
+                      }
                     />
                   }
                 />
                 <SettingRow
                   title="Wake phrase"
-                  description="Custom phrase displayed in the idle presence indicator."
-                  badge="Backend Pending"
+                  description="Target wake phrase label (requires custom Picovoice .ppn model for custom phrases)."
+                  badge="Live Runtime"
                   control={
                     <Input
                       className="w-44"
                       aria-label="Wake phrase"
                       value={settings.wakeWordPhrase}
-                      onChange={(e) => updateSettings({ wakeWordPhrase: e.target.value })}
+                      onChange={(e) =>
+                        updateVoiceSetting(
+                          { wakeWordPhrase: e.target.value },
+                          { wake_word_phrase: e.target.value },
+                        )
+                      }
                     />
                   }
                 />
+                <div className="rounded-xl border border-[var(--ivy-border)] bg-[var(--ivy-surface-elevated)] p-4 text-xs text-[var(--ivy-text-secondary)]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-[var(--ivy-text-primary)]">
+                      Active Wake Engine:{" "}
+                      {voiceSession?.wake_word_engine === "porcupine"
+                        ? "Picovoice Porcupine (On-Device)"
+                        : "Push-to-Talk Local Fallback"}
+                    </span>
+                    <StatusBadge
+                      tone={voiceSession?.wake_word_engine === "porcupine" ? "good" : "neutral"}
+                    >
+                      {voiceSession?.wake_word_engine ?? "push_to_talk"}
+                    </StatusBadge>
+                  </div>
+                  <p className="mt-1.5 leading-relaxed">
+                    Picovoice Porcupine requires a licensed AccessKey (PICOVOICE_ACCESS_KEY) and a
+                    custom trained .ppn keyword file for custom phrases or Hindi/Hinglish phonetics.
+                    Without those assets, Ivy defaults safely to Push-to-Talk without streaming idle
+                    audio.
+                  </p>
+                </div>
               </>
             ) : null}
 
             {activeCategory === "avatar" ? (
               <>
                 <SettingRow
+                  title="Show 3D digital human avatar"
+                  description="Render Ivy's realistic Three.js character on the main Assistant stage. Hide to pause GPU rendering completely."
+                  badge="Live Runtime"
+                  control={
+                    <Switch
+                      aria-label="Show 3D digital human avatar"
+                      checked={settings.avatarVisible}
+                      onCheckedChange={(v) => updateSettings({ avatarVisible: v })}
+                    />
+                  }
+                />
+                <SettingRow
+                  title="Digital human presentation"
+                  description="Default female avatar with natural male option (synced with voice persona; MIT-licensed VALID models)."
+                  badge="Live Runtime"
+                  control={
+                    <Select
+                      value={settings.voiceGender}
+                      onValueChange={(v) => {
+                        const gender = v as "female" | "male";
+                        updateVoiceSetting({ voiceGender: gender }, { voice_gender: gender });
+                      }}
+                    >
+                      <SelectTrigger className="w-44" aria-label="Digital human presentation">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="female">Female (Default)</SelectItem>
+                        <SelectItem value="male">Male</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  }
+                />
+                <SettingRow
+                  title="Avatar stage size"
+                  description="Adjust the 3D companion viewport footprint alongside your conversation."
+                  badge="Local Preference"
+                  control={
+                    <Select
+                      value={settings.avatarSize}
+                      onValueChange={(v) => updateSettings({ avatarSize: v as AvatarSizePreset })}
+                    >
+                      <SelectTrigger className="w-36" aria-label="Avatar stage size">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="compact">Compact</SelectItem>
+                        <SelectItem value="standard">Standard</SelectItem>
+                        <SelectItem value="expanded">Expanded</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  }
+                />
+                <SettingRow
                   title="3D render quality"
-                  description="Controls future React Three Fiber character shader & shadow fidelity."
-                  badge="Backend Pending"
+                  description="Balances DPR, antialiasing, and FPS target for integrated or discrete GPUs."
+                  badge="Live Runtime"
                   control={
                     <Select
                       value={settings.avatarQuality}
                       onValueChange={(v) =>
-                        updateSettings({ avatarQuality: v as "balanced" | "high" })
+                        updateSettings({ avatarQuality: v as AvatarQualityPreset })
                       }
                     >
-                      <SelectTrigger className="w-36" aria-label="3D render quality">
+                      <SelectTrigger className="w-44" aria-label="3D render quality">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="balanced">Balanced</SelectItem>
-                        <SelectItem value="high">High</SelectItem>
+                        <SelectItem value="low">Low (30 FPS / Low Power)</SelectItem>
+                        <SelectItem value="balanced">Balanced (Default)</SelectItem>
+                        <SelectItem value="high">High (2x DPR + Shadows)</SelectItem>
                       </SelectContent>
                     </Select>
                   }
                 />
                 <SettingRow
                   title="Calm idle breathing"
-                  description="Subtle ambient animation in the avatar container while waiting."
+                  description="Subtle natural chest breathing and head sway while waiting."
                   badge="Local Preference"
                   control={
                     <Switch
@@ -344,8 +547,8 @@ export function SettingsScreen() {
                 />
                 <SettingRow
                   title="Eye gaze tracking"
-                  description="Subtle cursor/attention tracking for the Phase 3 3D human avatar."
-                  badge="Backend Pending"
+                  description="Natural eye and subtle head orientation tracking toward cursor and user focus."
+                  badge="Live Runtime"
                   control={
                     <Switch
                       aria-label="Eye gaze tracking"
@@ -354,6 +557,48 @@ export function SettingsScreen() {
                     />
                   }
                 />
+                <SettingRow
+                  title="Reduced motion mode"
+                  description="Halts continuous idle breathing/head loops and switches idle canvas rendering to demand-only."
+                  badge="Local Preference"
+                  control={
+                    <Switch
+                      aria-label="Avatar reduced motion mode"
+                      checked={settings.reducedMotion}
+                      onCheckedChange={(v) => updateSettings({ reducedMotion: v })}
+                    />
+                  }
+                />
+                <div className="space-y-2 rounded-xl border border-[var(--ivy-border)] bg-[var(--ivy-surface-elevated)] p-4 text-xs text-[var(--ivy-text-secondary)]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-[var(--ivy-text-primary)]">
+                      GPU &amp; Asset Telemetry
+                    </span>
+                    <StatusBadge tone={avatarMetrics ? "good" : "neutral"}>
+                      {avatarMetrics
+                        ? `${avatarMetrics.fps} FPS · ${avatarMetrics.quality}`
+                        : "Active on Assistant View"}
+                    </StatusBadge>
+                  </div>
+                  {avatarMetrics ? (
+                    <p className="tabular-nums">
+                      Geometries: {avatarMetrics.geometries} · Textures: {avatarMetrics.textures} ·
+                      Triangles: {avatarMetrics.triangles.toLocaleString()}
+                      {avatarMetrics.jsHeapMb !== null
+                        ? ` · JS Heap: ${avatarMetrics.jsHeapMb} MB`
+                        : ""}
+                    </p>
+                  ) : (
+                    <p>
+                      Open the Assistant view with WebGL enabled to sample live GPU draw &amp;
+                      texture counts.
+                    </p>
+                  )}
+                  <p className="border-t border-[var(--ivy-border)] pt-2">
+                    Active Model: {AVATAR_ASSETS[settings.voiceGender].upstreamAsset} —{" "}
+                    {AVATAR_ASSETS[settings.voiceGender].attribution}.
+                  </p>
+                </div>
               </>
             ) : null}
 
@@ -361,11 +606,14 @@ export function SettingsScreen() {
               <SettingRow
                 title="Primary conversation language"
                 description="Supports natural switching across English, Hindi, and Hinglish."
-                badge="Local Preference"
+                badge="Live Runtime"
                 control={
                   <Select
                     value={settings.locale}
-                    onValueChange={(v) => updateSettings({ locale: v as LocaleCode })}
+                    onValueChange={(v) => {
+                      const locale = v as LocaleCode;
+                      updateVoiceSetting({ locale }, { locale });
+                    }}
                   >
                     <SelectTrigger className="w-48" aria-label="Primary conversation language">
                       <SelectValue />
@@ -384,9 +632,42 @@ export function SettingsScreen() {
             {activeCategory === "privacy" ? (
               <>
                 <SettingRow
+                  title="Retain voice session transcripts"
+                  description="Disabled by default. Voice transcripts stay ephemeral unless explicitly opted in."
+                  badge="Live Runtime"
+                  control={
+                    <div className="flex items-center gap-2">
+                      {inTauri ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            void clearVoiceTranscripts().then(() =>
+                              pushToast({
+                                title: "Transcripts Cleared",
+                                description: "Session transcripts wiped from runtime memory.",
+                                tone: "info",
+                              }),
+                            );
+                          }}
+                        >
+                          Clear Now
+                        </Button>
+                      ) : null}
+                      <Switch
+                        aria-label="Retain voice session transcripts"
+                        checked={settings.retainTranscripts}
+                        onCheckedChange={(v) =>
+                          updateVoiceSetting({ retainTranscripts: v }, { retain_transcripts: v })
+                        }
+                      />
+                    </div>
+                  }
+                />
+                <SettingRow
                   title="Persist debug microphone recordings"
                   description="Disabled by default. Raw audio remains transient in memory only."
-                  badge="Backend Pending"
+                  badge="Local Preference"
                   control={
                     <Switch
                       aria-label="Persist debug microphone recordings"
@@ -439,16 +720,19 @@ export function SettingsScreen() {
               <>
                 <SettingRow
                   title="Voice & reasoning transport"
-                  description="Select between OpenAI Realtime evaluation and decoupled STT/LLM/TTS providers."
-                  badge="Backend Pending"
+                  description="Select between OpenAI Realtime speech-to-speech and decoupled STT + LLM + TTS providers."
+                  badge="Live Runtime"
                   control={
                     <Select
                       value={settings.preferredVoiceProvider}
-                      onValueChange={(v) =>
-                        updateSettings({
-                          preferredVoiceProvider: v as "openai_realtime" | "decoupled_stt_tts",
-                        })
-                      }
+                      onValueChange={(v) => {
+                        const mode = v as "openai_realtime" | "decoupled_stt_tts";
+                        const runtimeProvider: VoiceProviderKind = mode;
+                        updateVoiceSetting(
+                          { preferredVoiceProvider: mode },
+                          { provider: runtimeProvider },
+                        );
+                      }}
                     >
                       <SelectTrigger className="w-52" aria-label="Voice transport">
                         <SelectValue />
@@ -546,8 +830,8 @@ export function SettingsScreen() {
               <>
                 <SettingRow
                   title="Confirm before sensitive external actions"
-                  description="Always request explicit approval before sending messages, submitting forms, or modifying external accounts."
-                  badge="Backend Pending"
+                  description="Always request explicit approval before closing apps, filling/submitting external forms, or downloading files."
+                  badge="Live Runtime"
                   control={
                     <Switch
                       aria-label="Confirm before sensitive external actions"
@@ -558,8 +842,8 @@ export function SettingsScreen() {
                 />
                 <SettingRow
                   title="Isolated Playwright browser profile"
-                  description="Run browser automation in an isolated workspace profile."
-                  badge="Backend Pending"
+                  description="Run browser automation in an isolated Playwright session enforcing accessibility locators and untrusted-content filtering."
+                  badge="Live Runtime"
                   control={
                     <Switch
                       aria-label="Isolated Playwright browser profile"
@@ -653,17 +937,11 @@ export function SettingsScreen() {
                   </p>
                   <ul className="mt-1.5 list-disc space-y-1 pl-4">
                     <li>
-                      Phase 2: Live microphone capture, local wake-word, STT/TTS &amp; Realtime
-                      audio
+                      Phase 5: LangGraph planner/verifier, Playwright browser workflows, Windows UIA
+                      &amp; macOS AX desktop automation
                     </li>
                     <li>
-                      Phase 3: Rigged 3D human character &amp; audio-synced viseme blendshapes
-                    </li>
-                    <li>
-                      Phase 4: LangGraph planner/verifier, Playwright, Windows UIA &amp; macOS AX
-                    </li>
-                    <li>
-                      Phase 5: Signed/notarized installers, telemetry scrubbing &amp; soak tests
+                      Phase 6+: Signed/notarized installers, telemetry scrubbing &amp; soak tests
                     </li>
                   </ul>
                 </div>

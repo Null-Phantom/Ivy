@@ -111,4 +111,51 @@ describe("Ivy Desktop UI (Phase 1)", () => {
     fireEvent.click(within(settingsNav).getByRole("button", { name: "About Ivy" }));
     expect(screen.getByText("Unfinished Integrations (Upcoming Phases)")).toBeInTheDocument();
   });
+
+  it("supports voice mute toggle and Phase 3 voice, wake-word, and privacy settings", () => {
+    render(<App />);
+
+    // Mute control is accessible directly from Assistant view.
+    fireEvent.click(screen.getByRole("button", { name: "Mute microphone and voice" }));
+    expect(screen.getByText("Muted")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Unmute microphone and voice" }));
+
+    const nav = screen.getByRole("navigation", { name: "Ivy workspaces" });
+    fireEvent.click(within(nav).getByRole("button", { name: "Settings" }));
+    const settingsNav = screen.getByRole("navigation", { name: "Settings categories" });
+
+    fireEvent.click(within(settingsNav).getByRole("button", { name: "Voice" }));
+    expect(screen.getByText("Microphone input device")).toBeInTheDocument();
+    expect(screen.getByText("Speaker output device")).toBeInTheDocument();
+    expect(screen.getByText("Output volume")).toBeInTheDocument();
+
+    fireEvent.click(within(settingsNav).getByRole("button", { name: "Wake word" }));
+    expect(screen.getByText("Enable local wake word")).toBeInTheDocument();
+    expect(screen.getByText(/Push-to-Talk Local Fallback/i)).toBeInTheDocument();
+
+    fireEvent.click(within(settingsNav).getByRole("button", { name: "Privacy" }));
+    expect(screen.getByText("Retain voice session transcripts")).toBeInTheDocument();
+  });
+
+  it("stops speaking animation and transitions to listening on interrupt, and exposes Avatar settings", () => {
+    render(<App />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Speaking" }));
+    expect(screen.getByText("Speaking · Avatar lip-sync active")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Interrupt" }));
+    expect(screen.getByText("Listening · Microphone Live")).toBeInTheDocument();
+    expect(screen.getByText("Interrupted")).toBeInTheDocument();
+
+    const nav = screen.getByRole("navigation", { name: "Ivy workspaces" });
+    fireEvent.click(within(nav).getByRole("button", { name: "Settings" }));
+    const settingsNav = screen.getByRole("navigation", { name: "Settings categories" });
+
+    fireEvent.click(within(settingsNav).getByRole("button", { name: "Avatar" }));
+    expect(screen.getByText("Show 3D digital human avatar")).toBeInTheDocument();
+    expect(screen.getByText("Digital human presentation")).toBeInTheDocument();
+    expect(screen.getByText("Avatar stage size")).toBeInTheDocument();
+    expect(screen.getByText("GPU & Asset Telemetry")).toBeInTheDocument();
+    expect(screen.getByText(/MIT License/)).toBeInTheDocument();
+  });
 });

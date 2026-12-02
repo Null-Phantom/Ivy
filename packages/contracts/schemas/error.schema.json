@@ -19,6 +19,8 @@
         "policy_blocked",
         "tool_timeout",
         "tool_execution_failed",
+        "element_not_found",
+        "unsupported_application",
         "verification_failed",
         "uncertain_side_effect",
         "cancelled",

@@ -1,4 +1,4 @@
-import { ArrowUp, Loader2, Mic, Square, Volume2, VolumeX } from "lucide-react";
+import { ArrowUp, Loader2, Mic, MicOff, Square, Volume2, VolumeX } from "lucide-react";
 import { useState, type KeyboardEvent } from "react";
 import { Button, IconButton, StatusBadge, Textarea } from "@ivy/ui";
 import { AvatarContainer } from "../../components/AvatarContainer.js";
@@ -30,6 +30,11 @@ export function AssistantScreen() {
 
   const {
     activityState,
+    avatarExpression,
+    activeLipSync,
+    hardwarePlaybackRms,
+    voiceSession,
+    voiceMetrics,
     liveTranscript,
     thinkingStage,
     volume,
@@ -37,19 +42,57 @@ export function AssistantScreen() {
     conversations,
     activeConversationId,
     setActivityState,
+    setAvatarMetrics,
     setVolume,
     toggleMute,
+    toggleMicCapture,
+    interruptSpeech,
     submitPrompt,
     selectTask,
   } = useAssistantStore();
 
-  const { settings } = useSettingsStore();
+  const { settings, updateSettings } = useSettingsStore();
   const activeThread = conversations.find((c) => c.id === activeConversationId) ?? null;
+  const runtimeConnected = Boolean(inTauri && runtime?.running);
+
+  const handleCycleAvatarSize = () => {
+    const order = ["compact", "standard", "expanded"] as const;
+    const idx = order.indexOf(settings.avatarSize);
+    const nextSize = order[(idx + 1) % order.length] ?? "standard";
+    updateSettings({ avatarSize: nextSize });
+  };
+
+  const handleMicToggle = () => {
+    if (runtimeConnected) {
+      void toggleMicCapture(settings.inputDeviceId, settings.outputDeviceId).catch(
+        (err: unknown) => {
+          pushToast({
+            title: "Voice Capture Unavailable",
+            description:
+              err instanceof Error ? err.message : "Could not toggle microphone capture.",
+            tone: "error",
+          });
+        },
+      );
+      return;
+    }
+    setActivityState(activityState === "listening" ? "idle" : "listening");
+  };
+
+  const handleInterrupt = () => {
+    void interruptSpeech().catch((err: unknown) => {
+      pushToast({
+        title: "Interruption Notice",
+        description: err instanceof Error ? err.message : "Could not interrupt speech playback.",
+        tone: "error",
+      });
+    });
+  };
 
   const handleSend = () => {
     if (!draft.trim()) return;
     const prompt = draft;
-    const connected = Boolean(inTauri && runtime?.running);
+    const connected = runtimeConnected;
     setDraft("");
     void submitPrompt(prompt, settings.locale, connected)
       .then(() => {
@@ -80,14 +123,31 @@ export function AssistantScreen() {
   return (
     <div className="flex h-full flex-col gap-5">
       {/* Top Companion & Voice Activity Stage */}
-      <div className="grid gap-5 lg:grid-cols-[310px_1fr]">
+      <div
+        className={`grid gap-5 ${
+          settings.avatarSize === "expanded"
+            ? "lg:grid-cols-[360px_1fr]"
+            : "lg:grid-cols-[310px_1fr]"
+        }`}
+      >
         <AvatarContainer
           state={activityState}
+          expression={avatarExpression}
+          gender={settings.voiceGender}
+          quality={settings.avatarQuality}
+          size={settings.avatarSize}
+          visible={settings.avatarVisible}
           muted={muted}
           reducedMotion={settings.reducedMotion}
           idleBreathing={settings.avatarIdleBreathing}
+          gazeTracking={settings.avatarGazeTracking}
           wakeWordEnabled={settings.wakeWordEnabled}
           wakeWordPhrase={settings.wakeWordPhrase}
+          lipSyncTimeline={activeLipSync}
+          hardwarePlaybackRms={hardwarePlaybackRms}
+          onToggleVisibility={() => updateSettings({ avatarVisible: !settings.avatarVisible })}
+          onCycleSize={handleCycleAvatarSize}
+          onMetrics={setAvatarMetrics}
         />
 
         {/* Contextual Activity Surface + State-specific Controls */}
@@ -102,6 +162,12 @@ export function AssistantScreen() {
                 <StatusBadge tone="neutral">
                   Voice: {settings.voiceGender === "female" ? "Female (Default)" : "Male"}
                 </StatusBadge>
+                {voiceSession?.state === "wake_listening" ? (
+                  <StatusBadge tone="active">
+                    Wake Word Active ({voiceSession.wake_word_engine})
+                  </StatusBadge>
+                ) : null}
+                {muted ? <StatusBadge tone="warn">Muted</StatusBadge> : null}
               </div>
               {settings.showStatePreviewControls ? (
                 <div
@@ -136,6 +202,20 @@ export function AssistantScreen() {
                   Ask in Hindi, Hinglish, or English. Voice capture and wake-word detection remain
                   off until you enable them.
                 </p>
+                {voiceSession?.state === "wake_listening" ? (
+                  <p className="mt-2 text-xs text-emerald-400">
+                    Local wake-word engine ({voiceSession.wake_word_engine}) listening on-device —
+                    zero idle audio streamed to cloud providers.
+                  </p>
+                ) : null}
+                {voiceSession?.error_message ? (
+                  <p
+                    role="alert"
+                    className="mt-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300"
+                  >
+                    {voiceSession.error_message}
+                  </p>
+                ) : null}
               </div>
             ) : null}
 
@@ -146,7 +226,7 @@ export function AssistantScreen() {
                     <Mic className="h-4 w-4" aria-hidden="true" />
                     <span>Listening · Microphone Live</span>
                   </div>
-                  <Button size="sm" variant="outline" onClick={() => setActivityState("idle")}>
+                  <Button size="sm" variant="outline" onClick={handleMicToggle}>
                     <Square className="h-3.5 w-3.5" aria-hidden="true" />
                     Cancel / Stop
                   </Button>
@@ -168,7 +248,7 @@ export function AssistantScreen() {
                     />
                     <span>Thinking</span>
                   </div>
-                  <Button size="sm" variant="ghost" onClick={() => setActivityState("idle")}>
+                  <Button size="sm" variant="ghost" onClick={handleInterrupt}>
                     Cancel
                   </Button>
                 </div>
@@ -185,7 +265,7 @@ export function AssistantScreen() {
                   <div className="flex items-center gap-2 text-sm font-medium text-[var(--ivy-accent)]">
                     <span>Speaking · Avatar lip-sync active</span>
                   </div>
-                  <Button size="sm" variant="danger" onClick={() => setActivityState("idle")}>
+                  <Button size="sm" variant="danger" onClick={handleInterrupt}>
                     <Square className="h-3.5 w-3.5" aria-hidden="true" />
                     Interrupt
                   </Button>
@@ -221,9 +301,28 @@ export function AssistantScreen() {
           </div>
 
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ivy-border)] pt-3 text-xs text-[var(--ivy-text-muted)]">
-            <span>
-              Quick access: review active plans in Tasks or manage consent in Permissions.
-            </span>
+            {voiceMetrics &&
+            (voiceMetrics.stt_latency_ms !== null ||
+              voiceMetrics.time_to_first_audio_ms !== null ||
+              voiceMetrics.interruption_latency_ms !== null) ? (
+              <span className="tabular-nums">
+                Latency — STT:{" "}
+                {voiceMetrics.stt_latency_ms !== null
+                  ? `${Math.round(voiceMetrics.stt_latency_ms)} ms`
+                  : "—"}{" "}
+                · First Audio:{" "}
+                {voiceMetrics.time_to_first_audio_ms !== null
+                  ? `${Math.round(voiceMetrics.time_to_first_audio_ms)} ms`
+                  : "—"}
+                {voiceMetrics.interruption_latency_ms !== null
+                  ? ` · Interrupt: ${voiceMetrics.interruption_latency_ms.toFixed(1)} ms`
+                  : ""}
+              </span>
+            ) : (
+              <span>
+                Quick access: review active plans in Tasks or manage consent in Permissions.
+              </span>
+            )}
             <div className="flex items-center gap-2">
               <Button size="sm" variant="ghost" onClick={() => setRoute("tasks")}>
                 View Tasks
@@ -308,13 +407,19 @@ export function AssistantScreen() {
         {/* Bottom Composer */}
         <div className="mt-4 flex items-end gap-2.5 border-t border-[var(--ivy-border)] pt-4">
           <IconButton
-            label={
-              activityState === "listening" ? "Stop voice input" : "Start voice listening preview"
-            }
-            tooltip={activityState === "listening" ? "Stop listening" : "Voice input preview"}
+            label={activityState === "listening" ? "Stop voice input" : "Start voice input"}
+            tooltip={activityState === "listening" ? "Stop listening" : "Toggle voice capture"}
             variant={activityState === "listening" ? "primary" : "secondary"}
-            onClick={() => setActivityState(activityState === "listening" ? "idle" : "listening")}
+            onClick={handleMicToggle}
             icon={<Mic className="h-4 w-4" />}
+          />
+
+          <IconButton
+            label={muted ? "Unmute microphone and voice" : "Mute microphone and voice"}
+            tooltip={muted ? "Unmute" : "Mute"}
+            variant={muted ? "danger" : "secondary"}
+            onClick={toggleMute}
+            icon={muted ? <MicOff className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
           />
 
           <Textarea

@@ -5,6 +5,22 @@ export type AppRoute = "assistant" | "tasks" | "history" | "permissions" | "sett
 
 export type AssistantActivityState = "idle" | "listening" | "thinking" | "speaking";
 
+export type AvatarExpressionState =
+  "idle" | "listening" | "thinking" | "speaking" | "interrupted" | "completed";
+
+export type AvatarQualityPreset = "low" | "balanced" | "high";
+
+export type AvatarSizePreset = "compact" | "standard" | "expanded";
+
+export interface AvatarRenderMetrics {
+  fps: number;
+  geometries: number;
+  textures: number;
+  triangles: number;
+  jsHeapMb: number | null;
+  quality: AvatarQualityPreset;
+}
+
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant" | "system";
@@ -56,20 +72,25 @@ export interface IvySettingsState {
   defaultRoute: AppRoute;
   locale: LocaleCode;
 
-  // Voice & Wake Word (awaiting Phase 2 backend integration)
+  // Voice & Wake Word
   voiceGender: VoiceGender;
   outputVolume: number;
   bargeInEnabled: boolean;
+  inputDeviceId: string | null;
+  outputDeviceId: string | null;
   wakeWordEnabled: boolean;
   wakeWordPhrase: string;
   wakeWordSensitivity: number;
 
-  // Avatar (awaiting Phase 3 3D rig)
-  avatarQuality: "balanced" | "high";
+  // 3D Digital Human Avatar
+  avatarVisible: boolean;
+  avatarSize: AvatarSizePreset;
+  avatarQuality: AvatarQualityPreset;
   avatarIdleBreathing: boolean;
   avatarGazeTracking: boolean;
 
   // Privacy & Notifications
+  retainTranscripts: boolean;
   storeAudioDebug: boolean;
   storeScreenshots: boolean;
   telemetryOptIn: boolean;

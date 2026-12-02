@@ -6,7 +6,11 @@ import { PermissionsScreen } from "../features/permissions/PermissionsScreen.js"
 import { SettingsScreen } from "../features/settings/SettingsScreen.js";
 import { TasksScreen } from "../features/tasks/TasksScreen.js";
 import { DesktopShell } from "../layouts/DesktopShell.js";
-import { subscribeRuntimeEvents, subscribeRuntimeHealth } from "../services/tauriBridge.js";
+import {
+  subscribeAvatarAudioLevel,
+  subscribeRuntimeEvents,
+  subscribeRuntimeHealth,
+} from "../services/tauriBridge.js";
 import { useAppStore } from "../stores/useAppStore.js";
 import { useAssistantStore } from "../stores/useAssistantStore.js";
 import { useSettingsStore } from "../stores/useSettingsStore.js";
@@ -18,21 +22,25 @@ export function App() {
   const applyRuntimeHealthEvent = useAppStore((s) => s.applyRuntimeHealthEvent);
   const applyRuntimeEvent = useAssistantStore((s) => s.applyRuntimeEvent);
   const loadRuntimeTasks = useAssistantStore((s) => s.loadRuntimeTasks);
+  const syncVoiceState = useAssistantStore((s) => s.syncVoiceState);
+  const setHardwarePlaybackRms = useAssistantStore((s) => s.setHardwarePlaybackRms);
 
   const reducedMotion = useSettingsStore((s) => s.settings.reducedMotion);
   const defaultRoute = useSettingsStore((s) => s.settings.defaultRoute);
 
   useEffect(() => {
     setRoute(defaultRoute);
-    void refreshHostState().then(() => loadRuntimeTasks());
+    void refreshHostState().then(() => Promise.all([loadRuntimeTasks(), syncVoiceState()]));
 
     let unlistenHealth: (() => void) | null = null;
     let unlistenEvents: (() => void) | null = null;
+    let unlistenAudioLevel: (() => void) | null = null;
 
     void subscribeRuntimeHealth((status) => {
       applyRuntimeHealthEvent(status);
       if (status.running) {
         void loadRuntimeTasks();
+        void syncVoiceState();
       }
     }).then((fn) => {
       unlistenHealth = fn;
@@ -44,9 +52,16 @@ export function App() {
       unlistenEvents = fn;
     });
 
+    void subscribeAvatarAudioLevel((level) => {
+      setHardwarePlaybackRms(level);
+    }).then((fn) => {
+      unlistenAudioLevel = fn;
+    });
+
     return () => {
       unlistenHealth?.();
       unlistenEvents?.();
+      unlistenAudioLevel?.();
     };
     // Initialize default route, runtime state, and Tauri event subscriptions once on mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps

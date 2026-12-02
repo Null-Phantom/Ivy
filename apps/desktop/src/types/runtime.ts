@@ -1,11 +1,16 @@
 import { z } from "zod";
 import {
   AppEventEnvelopeSchema,
+  AudioDeviceInfoSchema,
   DesktopPlatformSchema,
   PermissionSnapshotSchema,
   RuntimeCapabilitiesSchema,
   RuntimeHealthSchema,
   TaskSchema,
+  ToolSpecSummarySchema,
+  VoiceMetricsSchema,
+  VoiceSessionSchema,
+  VoiceTranscriptSchema,
 } from "@ivy/contracts";
 
 export const SidecarLifecycleStateSchema = z.enum([
@@ -36,19 +41,40 @@ export const ProviderKeyStatusSchema = z.strictObject({
   storage: z.string().min(1),
 });
 
+export const DesktopAutomationCapabilitySchema = z.strictObject({
+  platform: DesktopPlatformSchema,
+  interface_ready: z.boolean(),
+  execution_enabled: z.boolean(),
+  accessibility_granted: z.boolean(),
+  screen_capture_granted: z.boolean(),
+  note: z.string().min(1),
+});
+
 export type RuntimeStatus = z.infer<typeof RuntimeStatusSchema>;
 export type ProviderKeyStatus = z.infer<typeof ProviderKeyStatusSchema>;
+export type DesktopAutomationCapability = z.infer<typeof DesktopAutomationCapabilitySchema>;
 export type {
   AppEventEnvelope,
+  AudioDeviceInfo,
+  PermissionScope,
   PermissionSnapshot,
   RuntimeCapabilities,
   RuntimeHealth,
   Task,
+  ToolSpecSummary,
+  VoiceMetrics,
+  VoiceSession,
+  VoiceTranscript,
 } from "@ivy/contracts";
 export {
   AppEventEnvelopeSchema,
+  AudioDeviceInfoSchema,
   PermissionSnapshotSchema,
   RuntimeCapabilitiesSchema,
   RuntimeHealthSchema,
   TaskSchema,
+  ToolSpecSummarySchema,
+  VoiceMetricsSchema,
+  VoiceSessionSchema,
+  VoiceTranscriptSchema,
 };

@@ -25,6 +25,115 @@
       "type": "string",
       "enum": ["openai_realtime", "decoupled_stt_tts", "unconfigured"]
     },
+    "AudioDeviceKind": {
+      "type": "string",
+      "enum": ["input", "output"]
+    },
+    "AudioDeviceInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["device_id", "name", "kind", "is_default"],
+      "properties": {
+        "device_id": { "$ref": "common.schema.json#/$defs/ContractId" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "kind": { "$ref": "#/$defs/AudioDeviceKind" },
+        "is_default": { "type": "boolean" }
+      }
+    },
+    "VoiceMetrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "wake_detection_ms",
+        "stt_latency_ms",
+        "time_to_first_response_ms",
+        "time_to_first_audio_ms",
+        "end_to_end_ms",
+        "interruption_latency_ms",
+        "audio_dropouts",
+        "idle_cloud_bytes_sent",
+        "measured_at"
+      ],
+      "properties": {
+        "schema_version": { "$ref": "common.schema.json#/$defs/SchemaVersion" },
+        "wake_detection_ms": { "type": ["number", "null"], "minimum": 0 },
+        "stt_latency_ms": { "type": ["number", "null"], "minimum": 0 },
+        "time_to_first_response_ms": { "type": ["number", "null"], "minimum": 0 },
+        "time_to_first_audio_ms": { "type": ["number", "null"], "minimum": 0 },
+        "end_to_end_ms": { "type": ["number", "null"], "minimum": 0 },
+        "interruption_latency_ms": { "type": ["number", "null"], "minimum": 0 },
+        "audio_dropouts": { "type": "integer", "minimum": 0 },
+        "idle_cloud_bytes_sent": { "type": "integer", "minimum": 0 },
+        "measured_at": { "$ref": "common.schema.json#/$defs/IsoTimestamp" }
+      }
+    },
+    "VisemeId": {
+      "type": "string",
+      "enum": ["sil", "aa", "ao", "e", "ih", "oh", "uw", "fv", "s", "sh", "mbp", "kg", "th"]
+    },
+    "VoiceVisemeCue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["offset_ms", "duration_ms", "viseme", "intensity"],
+      "properties": {
+        "offset_ms": { "type": "number", "minimum": 0 },
+        "duration_ms": { "type": "number", "minimum": 10 },
+        "viseme": { "$ref": "#/$defs/VisemeId" },
+        "intensity": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "VoiceLipSyncFrame": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "turn_id",
+        "chunk_sequence",
+        "sample_rate",
+        "chunk_duration_ms",
+        "rms_level",
+        "visemes",
+        "is_final",
+        "timestamp"
+      ],
+      "properties": {
+        "schema_version": { "$ref": "common.schema.json#/$defs/SchemaVersion" },
+        "turn_id": { "$ref": "common.schema.json#/$defs/ContractId" },
+        "chunk_sequence": { "type": "integer", "minimum": 0 },
+        "sample_rate": { "type": "integer", "minimum": 8000 },
+        "chunk_duration_ms": { "type": "number", "minimum": 0 },
+        "rms_level": { "type": "number", "minimum": 0, "maximum": 1 },
+        "visemes": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/VoiceVisemeCue" }
+        },
+        "is_final": { "type": "boolean" },
+        "timestamp": { "$ref": "common.schema.json#/$defs/IsoTimestamp" }
+      }
+    },
+    "VoiceTranscript": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "turn_id",
+        "role",
+        "text",
+        "detected_locale",
+        "is_final",
+        "timestamp"
+      ],
+      "properties": {
+        "schema_version": { "$ref": "common.schema.json#/$defs/SchemaVersion" },
+        "turn_id": { "$ref": "common.schema.json#/$defs/ContractId" },
+        "role": { "type": "string", "enum": ["user", "assistant"] },
+        "text": { "type": "string", "maxLength": 8000 },
+        "detected_locale": { "$ref": "common.schema.json#/$defs/LocaleCode" },
+        "is_final": { "type": "boolean" },
+        "timestamp": { "$ref": "common.schema.json#/$defs/IsoTimestamp" }
+      }
+    },
     "VoiceSession": {
       "type": "object",
       "additionalProperties": false,
@@ -39,6 +148,9 @@
         "wake_word_phrase",
         "barge_in_supported",
         "active_mic_capture",
+        "muted",
+        "volume",
+        "retain_transcripts",
         "started_at",
         "updated_at"
       ],
@@ -51,8 +163,18 @@
         "provider": { "$ref": "#/$defs/VoiceProviderKind" },
         "wake_word_enabled": { "type": "boolean" },
         "wake_word_phrase": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "wake_word_engine": {
+          "type": "string",
+          "enum": ["porcupine", "openwakeword", "push_to_talk_only"]
+        },
         "barge_in_supported": { "type": "boolean" },
         "active_mic_capture": { "type": "boolean" },
+        "muted": { "type": "boolean" },
+        "volume": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "retain_transcripts": { "type": "boolean" },
+        "input_device_id": { "type": ["string", "null"], "maxLength": 128 },
+        "output_device_id": { "type": ["string", "null"], "maxLength": 128 },
+        "error_message": { "type": ["string", "null"], "maxLength": 500 },
         "started_at": { "$ref": "common.schema.json#/$defs/IsoTimestamp" },
         "updated_at": { "$ref": "common.schema.json#/$defs/IsoTimestamp" }
       }

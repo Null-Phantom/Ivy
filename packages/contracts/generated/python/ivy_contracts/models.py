@@ -168,6 +168,8 @@ class ErrorCode(StrEnum):
     POLICY_BLOCKED = "policy_blocked"
     TOOL_TIMEOUT = "tool_timeout"
     TOOL_EXECUTION_FAILED = "tool_execution_failed"
+    ELEMENT_NOT_FOUND = "element_not_found"
+    UNSUPPORTED_APPLICATION = "unsupported_application"
     VERIFICATION_FAILED = "verification_failed"
     UNCERTAIN_SIDE_EFFECT = "uncertain_side_effect"
     CANCELLED = "cancelled"
@@ -346,6 +348,79 @@ class ToolResultRecordedEvent(BaseModel):
     tool_result: ToolResult
 
 
+class VisemeId(StrEnum):
+    SIL = "sil"
+    AA = "aa"
+    AO = "ao"
+    E = "e"
+    IH = "ih"
+    OH = "oh"
+    UW = "uw"
+    FV = "fv"
+    S = "s"
+    SH = "sh"
+    MBP = "mbp"
+    KG = "kg"
+    TH = "th"
+
+
+class VoiceVisemeCue(BaseModel):
+
+    model_config = ConfigDict(extra="forbid")
+
+    offset_ms: float = Field(ge=0)
+    duration_ms: float = Field(ge=10)
+    viseme: VisemeId
+    intensity: float = Field(ge=0, le=1)
+
+
+class VoiceLipSyncFrame(BaseModel):
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: SchemaVersion
+    turn_id: ContractId
+    chunk_sequence: int = Field(ge=0)
+    sample_rate: int = Field(ge=8000)
+    chunk_duration_ms: float = Field(ge=0)
+    rms_level: float = Field(ge=0, le=1)
+    visemes: list[VoiceVisemeCue]
+    is_final: bool
+    timestamp: IsoTimestamp
+
+
+class VoiceLipSyncEvent(BaseModel):
+
+    model_config = ConfigDict(extra="forbid")
+
+    event_type: Literal["voice.lip_sync"]
+    frame: VoiceLipSyncFrame
+
+
+class VoiceMetrics(BaseModel):
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: SchemaVersion
+    wake_detection_ms: float | None = Field(ge=0)
+    stt_latency_ms: float | None = Field(ge=0)
+    time_to_first_response_ms: float | None = Field(ge=0)
+    time_to_first_audio_ms: float | None = Field(ge=0)
+    end_to_end_ms: float | None = Field(ge=0)
+    interruption_latency_ms: float | None = Field(ge=0)
+    audio_dropouts: int = Field(ge=0)
+    idle_cloud_bytes_sent: int = Field(ge=0)
+    measured_at: IsoTimestamp
+
+
+class VoiceMetricsEvent(BaseModel):
+
+    model_config = ConfigDict(extra="forbid")
+
+    event_type: Literal["voice.metrics"]
+    metrics: VoiceMetrics
+
+
 class VoiceGender(StrEnum):
     FEMALE = "female"
     MALE = "male"
@@ -380,8 +455,15 @@ class VoiceSession(BaseModel):
     provider: VoiceProviderKind
     wake_word_enabled: bool
     wake_word_phrase: str = Field(min_length=1, max_length=64)
+    wake_word_engine: str | None = Field(default=None)
     barge_in_supported: bool
     active_mic_capture: bool
+    muted: bool
+    volume: int = Field(ge=0, le=100)
+    retain_transcripts: bool
+    input_device_id: str | None = Field(default=None, max_length=128)
+    output_device_id: str | None = Field(default=None, max_length=128)
+    error_message: str | None = Field(default=None, max_length=500)
     started_at: IsoTimestamp
     updated_at: IsoTimestamp
 
@@ -394,6 +476,27 @@ class VoiceSessionUpdatedEvent(BaseModel):
     session: VoiceSession
 
 
+class VoiceTranscript(BaseModel):
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: SchemaVersion
+    turn_id: ContractId
+    role: str
+    text: str = Field(max_length=8000)
+    detected_locale: LocaleCode
+    is_final: bool
+    timestamp: IsoTimestamp
+
+
+class VoiceTranscriptEvent(BaseModel):
+
+    model_config = ConfigDict(extra="forbid")
+
+    event_type: Literal["voice.transcript"]
+    transcript: VoiceTranscript
+
+
 AppEventPayload = Annotated[
     Union[
         TaskUpdatedEvent,
@@ -403,6 +506,9 @@ AppEventPayload = Annotated[
         ApprovalDecidedEvent,
         PermissionSnapshotEvent,
         VoiceSessionUpdatedEvent,
+        VoiceTranscriptEvent,
+        VoiceMetricsEvent,
+        VoiceLipSyncEvent,
         EmergencyStopTriggeredEvent,
         RuntimeErrorEvent,
     ],
@@ -420,6 +526,21 @@ class AppEventEnvelope(BaseModel):
     correlation_id: ContractId | None = Field(default=None)
     emitted_at: IsoTimestamp
     payload: AppEventPayload
+
+
+class AudioDeviceKind(StrEnum):
+    INPUT = "input"
+    OUTPUT = "output"
+
+
+class AudioDeviceInfo(BaseModel):
+
+    model_config = ConfigDict(extra="forbid")
+
+    device_id: ContractId
+    name: str = Field(min_length=1, max_length=200)
+    kind: AudioDeviceKind
+    is_default: bool
 
 
 class CreateTaskRequest(BaseModel):
@@ -494,6 +615,75 @@ class RuntimeHealth(BaseModel):
     checked_at: IsoTimestamp
 
 
+class ScreenBounds(BaseModel):
+
+    model_config = ConfigDict(extra="forbid")
+
+    x: float
+    y: float
+    width: float = Field(ge=0)
+    height: float = Field(ge=0)
+
+
+class ScreenCaptureFrame(BaseModel):
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: SchemaVersion
+    width: int = Field(ge=1)
+    height: int = Field(ge=1)
+    mime_type: Literal["image/png"]
+    base64_png: str = Field(min_length=1, max_length=12000000)
+    persisted: bool
+    captured_at: IsoTimestamp
+
+
+class ToolSpecSummary(BaseModel):
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: SchemaVersion
+    tool_name: str = Field(min_length=1, max_length=128)
+    description: str = Field(min_length=1, max_length=500)
+    target: ToolTarget
+    risk_level: ToolRiskLevel
+    required_permission: PermissionScope | None
+    requires_approval: bool
+    default_timeout_ms: int = Field(ge=100, le=300000)
+    verification_strategy: str = Field(min_length=1, max_length=500)
+    error_codes: list[ErrorCode]
+    input_schema: JsonMap
+    output_schema: JsonMap
+
+
+class UiElementNode(BaseModel):
+
+    model_config = ConfigDict(extra="forbid")
+
+    element_id: str = Field(min_length=1, max_length=128)
+    role: str = Field(min_length=1, max_length=128)
+    name: str = Field(max_length=512)
+    value: str | None = Field(max_length=2000)
+    enabled: bool
+    focused: bool
+    bounds: ScreenBounds | None
+    depth: int = Field(ge=0, le=32)
+    locator_hint: str | None = Field(max_length=512)
+
+
+class WindowInfo(BaseModel):
+
+    model_config = ConfigDict(extra="forbid")
+
+    window_id: str = Field(min_length=1, max_length=128)
+    app_name: str = Field(max_length=256)
+    process_name: str = Field(max_length=256)
+    pid: int = Field(ge=0)
+    title: str = Field(max_length=512)
+    bounds: ScreenBounds | None
+    is_focused: bool
+
+
 __all__ = [
     "SCHEMA_VERSION",
     "ApprovalDecider",
@@ -532,13 +722,23 @@ __all__ = [
     "ToolResultStatus",
     "ToolResult",
     "ToolResultRecordedEvent",
+    "VisemeId",
+    "VoiceVisemeCue",
+    "VoiceLipSyncFrame",
+    "VoiceLipSyncEvent",
+    "VoiceMetrics",
+    "VoiceMetricsEvent",
     "VoiceGender",
     "VoiceProviderKind",
     "VoiceSessionState",
     "VoiceSession",
     "VoiceSessionUpdatedEvent",
+    "VoiceTranscript",
+    "VoiceTranscriptEvent",
     "AppEventPayload",
     "AppEventEnvelope",
+    "AudioDeviceKind",
+    "AudioDeviceInfo",
     "CreateTaskRequest",
     "CredentialSource",
     "ProviderId",
@@ -546,4 +746,9 @@ __all__ = [
     "RuntimeCapabilities",
     "RuntimeHealthState",
     "RuntimeHealth",
+    "ScreenBounds",
+    "ScreenCaptureFrame",
+    "ToolSpecSummary",
+    "UiElementNode",
+    "WindowInfo",
 ]

@@ -70,6 +70,16 @@ pub struct SidecarLauncherConfig {
     pub args: Vec<String>,
     pub working_dir: Option<PathBuf>,
     pub sqlite_path: PathBuf,
+    pub host_bridge_url: Option<String>,
+    pub host_bridge_token: Option<String>,
+}
+
+impl SidecarLauncherConfig {
+    pub fn with_host_bridge(mut self, url: Option<String>, token: Option<String>) -> Self {
+        self.host_bridge_url = url;
+        self.host_bridge_token = token;
+        self
+    }
 }
 
 /// Bounded restart policy preventing silent infinite restart loops.
@@ -155,6 +165,8 @@ pub fn resolve_launcher_config(
                 args: Vec::new(),
                 working_dir: None,
                 sqlite_path,
+                host_bridge_url: None,
+                host_bridge_token: None,
             });
         }
         return Err(SidecarError::MissingExecutable(explicit_bin));
@@ -174,6 +186,8 @@ pub fn resolve_launcher_config(
                     args: Vec::new(),
                     working_dir: Some(dir.to_path_buf()),
                     sqlite_path,
+                    host_bridge_url: None,
+                    host_bridge_token: None,
                 });
             }
         }
@@ -192,6 +206,8 @@ pub fn resolve_launcher_config(
                 args: vec!["-m".to_string(), "ivy".to_string()],
                 working_dir: Some(runtime_dir),
                 sqlite_path,
+                host_bridge_url: None,
+                host_bridge_token: None,
             });
         }
 
@@ -203,6 +219,8 @@ pub fn resolve_launcher_config(
                     args: vec!["-m".to_string(), "ivy".to_string()],
                     working_dir: Some(runtime_dir),
                     sqlite_path,
+                    host_bridge_url: None,
+                    host_bridge_token: None,
                 });
             }
         }
@@ -278,6 +296,13 @@ impl RuntimeSupervisor {
             .env("PYTHONUNBUFFERED", "1")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+
+        if let (Some(bridge_url), Some(bridge_token)) =
+            (&config.host_bridge_url, &config.host_bridge_token)
+        {
+            cmd.env("IVY_HOST_BRIDGE_URL", bridge_url)
+                .env("IVY_HOST_BRIDGE_TOKEN", bridge_token);
+        }
 
         self.platform.configure_background_command(&mut cmd);
 
@@ -494,7 +519,7 @@ impl RuntimeSupervisor {
             emergency_stop_active,
             platform: self.platform.platform(),
             arch: std::env::consts::ARCH,
-            phase: "phase-2",
+            phase: "phase-5",
             note,
             last_health,
         }

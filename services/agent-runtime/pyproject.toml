@@ -6,9 +6,11 @@ requires-python = ">=3.12,<3.14"
 dependencies = [
     "aiosqlite>=0.20.0,<1.0",
     "fastapi>=0.115.0,<1.0",
+    "httpx>=0.28.0,<1.0",
     "ivy-contracts",
     "opentelemetry-api>=1.28.0,<2.0",
     "opentelemetry-sdk>=1.28.0,<2.0",
+    "playwright>=1.49.0,<2.0",
     "pydantic>=2.10.0,<3.0",
     "pydantic-settings>=2.6.0,<3.0",
     "structlog>=24.4.0,<26.0",
@@ -17,6 +19,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+wakeword = [
+    "pvporcupine>=3.0.0,<5.0",
+]
 dev = [
     "httpx>=0.28.0,<1.0",
     "jsonschema>=4.23.0,<5.0",

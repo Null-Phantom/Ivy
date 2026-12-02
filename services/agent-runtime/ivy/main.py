@@ -22,6 +22,13 @@ from ivy.orchestration.task_manager import TaskManager
 from ivy.persistence.sqlite import SqliteDatabase
 from ivy.policies.engine import PolicyEngine
 from ivy.providers.registry import ProviderRegistry
+from ivy.tools import (
+    HostBridgeClient,
+    PlaywrightBrowserManager,
+    ScopedFilesystemAdapter,
+    ToolRegistry,
+)
+from ivy.voice.session_manager import VoiceSessionManager
 
 MIGRATIONS_DIR = Path(__file__).resolve().parent.parent / "migrations"
 
@@ -33,12 +40,30 @@ def create_app(settings: RuntimeSettings | None = None) -> FastAPI:
 
     db = SqliteDatabase(resolved_settings.sqlite_path, MIGRATIONS_DIR)
     event_bus = AppEventBus()
+    provider_registry = ProviderRegistry()
+    policy_engine = PolicyEngine()
     task_manager = TaskManager(db, event_bus)
+    voice_manager = VoiceSessionManager(event_bus, provider_registry)
+    desktop_client = HostBridgeClient(
+        resolved_settings.host_bridge_url,
+        resolved_settings.host_bridge_token.get_secret_value(),
+    )
+    browser_manager = PlaywrightBrowserManager(resolved_settings.automation_workspace_root)
+    filesystem_adapter = ScopedFilesystemAdapter(resolved_settings.automation_workspace_root)
+    tool_registry = ToolRegistry(
+        policy_engine=policy_engine,
+        event_bus=event_bus,
+        desktop=desktop_client,
+        browser=browser_manager,
+        filesystem=filesystem_adapter,
+    )
 
     @asynccontextmanager
     async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
         await db.initialize()
         yield
+        await voice_manager.stop_session()
+        await tool_registry.emergency_stop()
         await task_manager.cancel_all("Runtime shutting down cleanly")
 
     application = FastAPI(
@@ -55,11 +80,13 @@ def create_app(settings: RuntimeSettings | None = None) -> FastAPI:
     application.state.bound_port = resolved_settings.runtime_port
     application.state.emergency_stop_active = False
     application.state.permission_snapshot = None
-    application.state.policy_engine = PolicyEngine()
-    application.state.provider_registry = ProviderRegistry()
+    application.state.policy_engine = policy_engine
+    application.state.provider_registry = provider_registry
     application.state.event_bus = event_bus
     application.state.db = db
     application.state.task_manager = task_manager
+    application.state.voice_manager = voice_manager
+    application.state.tool_registry = tool_registry
 
     @application.exception_handler(IvyRuntimeException)
     async def handle_ivy_exception(_request: Request, exc: IvyRuntimeException) -> JSONResponse:

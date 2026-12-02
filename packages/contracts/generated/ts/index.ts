@@ -107,7 +107,7 @@ export const PermissionSnapshotEventSchema = z.strictObject({
 });
 export type PermissionSnapshotEvent = z.infer<typeof PermissionSnapshotEventSchema>;
 
-export const ErrorCodeSchema = z.enum(["validation_error", "unauthorized_ipc", "permission_denied", "approval_required", "approval_denied", "policy_blocked", "tool_timeout", "tool_execution_failed", "verification_failed", "uncertain_side_effect", "cancelled", "emergency_stop", "provider_unavailable", "internal_error"]);
+export const ErrorCodeSchema = z.enum(["validation_error", "unauthorized_ipc", "permission_denied", "approval_required", "approval_denied", "policy_blocked", "tool_timeout", "tool_execution_failed", "element_not_found", "unsupported_application", "verification_failed", "uncertain_side_effect", "cancelled", "emergency_stop", "provider_unavailable", "internal_error"]);
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
 
 export const ErrorSeveritySchema = z.enum(["info", "warning", "error", "critical"]);
@@ -223,6 +223,56 @@ export const ToolResultRecordedEventSchema = z.strictObject({
 });
 export type ToolResultRecordedEvent = z.infer<typeof ToolResultRecordedEventSchema>;
 
+export const VisemeIdSchema = z.enum(["sil", "aa", "ao", "e", "ih", "oh", "uw", "fv", "s", "sh", "mbp", "kg", "th"]);
+export type VisemeId = z.infer<typeof VisemeIdSchema>;
+
+export const VoiceVisemeCueSchema = z.strictObject({
+  offset_ms: z.number().min(0),
+  duration_ms: z.number().min(10),
+  viseme: VisemeIdSchema,
+  intensity: z.number().min(0).max(1),
+});
+export type VoiceVisemeCue = z.infer<typeof VoiceVisemeCueSchema>;
+
+export const VoiceLipSyncFrameSchema = z.strictObject({
+  schema_version: SchemaVersionSchema,
+  turn_id: ContractIdSchema,
+  chunk_sequence: z.number().int().min(0),
+  sample_rate: z.number().int().min(8000),
+  chunk_duration_ms: z.number().min(0),
+  rms_level: z.number().min(0).max(1),
+  visemes: z.array(VoiceVisemeCueSchema),
+  is_final: z.boolean(),
+  timestamp: IsoTimestampSchema,
+});
+export type VoiceLipSyncFrame = z.infer<typeof VoiceLipSyncFrameSchema>;
+
+export const VoiceLipSyncEventSchema = z.strictObject({
+  event_type: z.literal("voice.lip_sync"),
+  frame: VoiceLipSyncFrameSchema,
+});
+export type VoiceLipSyncEvent = z.infer<typeof VoiceLipSyncEventSchema>;
+
+export const VoiceMetricsSchema = z.strictObject({
+  schema_version: SchemaVersionSchema,
+  wake_detection_ms: z.number().min(0).nullable(),
+  stt_latency_ms: z.number().min(0).nullable(),
+  time_to_first_response_ms: z.number().min(0).nullable(),
+  time_to_first_audio_ms: z.number().min(0).nullable(),
+  end_to_end_ms: z.number().min(0).nullable(),
+  interruption_latency_ms: z.number().min(0).nullable(),
+  audio_dropouts: z.number().int().min(0),
+  idle_cloud_bytes_sent: z.number().int().min(0),
+  measured_at: IsoTimestampSchema,
+});
+export type VoiceMetrics = z.infer<typeof VoiceMetricsSchema>;
+
+export const VoiceMetricsEventSchema = z.strictObject({
+  event_type: z.literal("voice.metrics"),
+  metrics: VoiceMetricsSchema,
+});
+export type VoiceMetricsEvent = z.infer<typeof VoiceMetricsEventSchema>;
+
 export const VoiceGenderSchema = z.enum(["female", "male"]);
 export type VoiceGender = z.infer<typeof VoiceGenderSchema>;
 
@@ -241,8 +291,15 @@ export const VoiceSessionSchema = z.strictObject({
   provider: VoiceProviderKindSchema,
   wake_word_enabled: z.boolean(),
   wake_word_phrase: z.string().min(1).max(64),
+  wake_word_engine: z.string().optional(),
   barge_in_supported: z.boolean(),
   active_mic_capture: z.boolean(),
+  muted: z.boolean(),
+  volume: z.number().int().min(0).max(100),
+  retain_transcripts: z.boolean(),
+  input_device_id: z.string().max(128).nullable().optional(),
+  output_device_id: z.string().max(128).nullable().optional(),
+  error_message: z.string().max(500).nullable().optional(),
   started_at: IsoTimestampSchema,
   updated_at: IsoTimestampSchema,
 });
@@ -254,7 +311,24 @@ export const VoiceSessionUpdatedEventSchema = z.strictObject({
 });
 export type VoiceSessionUpdatedEvent = z.infer<typeof VoiceSessionUpdatedEventSchema>;
 
-export const AppEventPayloadSchema = z.discriminatedUnion("event_type", [TaskUpdatedEventSchema, ToolCallRequestedEventSchema, ToolResultRecordedEventSchema, ApprovalRequestedEventSchema, ApprovalDecidedEventSchema, PermissionSnapshotEventSchema, VoiceSessionUpdatedEventSchema, EmergencyStopTriggeredEventSchema, RuntimeErrorEventSchema]);
+export const VoiceTranscriptSchema = z.strictObject({
+  schema_version: SchemaVersionSchema,
+  turn_id: ContractIdSchema,
+  role: z.string(),
+  text: z.string().max(8000),
+  detected_locale: LocaleCodeSchema,
+  is_final: z.boolean(),
+  timestamp: IsoTimestampSchema,
+});
+export type VoiceTranscript = z.infer<typeof VoiceTranscriptSchema>;
+
+export const VoiceTranscriptEventSchema = z.strictObject({
+  event_type: z.literal("voice.transcript"),
+  transcript: VoiceTranscriptSchema,
+});
+export type VoiceTranscriptEvent = z.infer<typeof VoiceTranscriptEventSchema>;
+
+export const AppEventPayloadSchema = z.discriminatedUnion("event_type", [TaskUpdatedEventSchema, ToolCallRequestedEventSchema, ToolResultRecordedEventSchema, ApprovalRequestedEventSchema, ApprovalDecidedEventSchema, PermissionSnapshotEventSchema, VoiceSessionUpdatedEventSchema, VoiceTranscriptEventSchema, VoiceMetricsEventSchema, VoiceLipSyncEventSchema, EmergencyStopTriggeredEventSchema, RuntimeErrorEventSchema]);
 export type AppEventPayload = z.infer<typeof AppEventPayloadSchema>;
 
 export const AppEventEnvelopeSchema = z.strictObject({
@@ -266,6 +340,17 @@ export const AppEventEnvelopeSchema = z.strictObject({
   payload: AppEventPayloadSchema,
 });
 export type AppEventEnvelope = z.infer<typeof AppEventEnvelopeSchema>;
+
+export const AudioDeviceKindSchema = z.enum(["input", "output"]);
+export type AudioDeviceKind = z.infer<typeof AudioDeviceKindSchema>;
+
+export const AudioDeviceInfoSchema = z.strictObject({
+  device_id: ContractIdSchema,
+  name: z.string().min(1).max(200),
+  kind: AudioDeviceKindSchema,
+  is_default: z.boolean(),
+});
+export type AudioDeviceInfo = z.infer<typeof AudioDeviceInfoSchema>;
 
 export const CreateTaskRequestSchema = z.strictObject({
   schema_version: SchemaVersionSchema,
@@ -319,3 +404,62 @@ export const RuntimeHealthSchema = z.strictObject({
   checked_at: IsoTimestampSchema,
 });
 export type RuntimeHealth = z.infer<typeof RuntimeHealthSchema>;
+
+export const ScreenBoundsSchema = z.strictObject({
+  x: z.number(),
+  y: z.number(),
+  width: z.number().min(0),
+  height: z.number().min(0),
+});
+export type ScreenBounds = z.infer<typeof ScreenBoundsSchema>;
+
+export const ScreenCaptureFrameSchema = z.strictObject({
+  schema_version: SchemaVersionSchema,
+  width: z.number().int().min(1),
+  height: z.number().int().min(1),
+  mime_type: z.literal("image/png"),
+  base64_png: z.string().min(1).max(12000000),
+  persisted: z.boolean(),
+  captured_at: IsoTimestampSchema,
+});
+export type ScreenCaptureFrame = z.infer<typeof ScreenCaptureFrameSchema>;
+
+export const ToolSpecSummarySchema = z.strictObject({
+  schema_version: SchemaVersionSchema,
+  tool_name: z.string().min(1).max(128),
+  description: z.string().min(1).max(500),
+  target: ToolTargetSchema,
+  risk_level: ToolRiskLevelSchema,
+  required_permission: PermissionScopeSchema.nullable(),
+  requires_approval: z.boolean(),
+  default_timeout_ms: z.number().int().min(100).max(300000),
+  verification_strategy: z.string().min(1).max(500),
+  error_codes: z.array(ErrorCodeSchema),
+  input_schema: JsonMapSchema,
+  output_schema: JsonMapSchema,
+});
+export type ToolSpecSummary = z.infer<typeof ToolSpecSummarySchema>;
+
+export const UiElementNodeSchema = z.strictObject({
+  element_id: z.string().min(1).max(128),
+  role: z.string().min(1).max(128),
+  name: z.string().max(512),
+  value: z.string().max(2000).nullable(),
+  enabled: z.boolean(),
+  focused: z.boolean(),
+  bounds: ScreenBoundsSchema.nullable(),
+  depth: z.number().int().min(0).max(32),
+  locator_hint: z.string().max(512).nullable(),
+});
+export type UiElementNode = z.infer<typeof UiElementNodeSchema>;
+
+export const WindowInfoSchema = z.strictObject({
+  window_id: z.string().min(1).max(128),
+  app_name: z.string().max(256),
+  process_name: z.string().max(256),
+  pid: z.number().int().min(0),
+  title: z.string().max(512),
+  bounds: ScreenBoundsSchema.nullable(),
+  is_focused: z.boolean(),
+});
+export type WindowInfo = z.infer<typeof WindowInfoSchema>;

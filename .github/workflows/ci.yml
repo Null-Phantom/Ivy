@@ -99,6 +99,9 @@ jobs:
       - name: Sync Python 3.12 environment
         run: uv sync --python 3.12 --frozen --extra dev
 
+      - name: Install Playwright Chromium for browser tests
+        run: uv run --python 3.12 playwright install chromium
+
       - name: Ruff lint
         run: uv run --python 3.12 ruff check .
 

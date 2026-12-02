@@ -1,22 +1,31 @@
 import { create } from "zustand";
 import type { ToastItem } from "@ivy/ui";
 import {
+  fetchAudioDevices,
   fetchCapabilities,
+  fetchDesktopAutomationCapability,
   fetchPermissionSnapshot,
   fetchProviderKeyStatuses,
+  fetchRegisteredTools,
   fetchRuntimeStatus,
   isTauriHostAvailable,
+  openOsPermissionSettings,
   removeProviderKey,
   resetEmergencyStop,
   restartRuntimeSidecar,
   saveProviderKey,
+  setPermissionEnabled,
   triggerEmergencyStop,
 } from "../services/tauriBridge.js";
 import type {
+  AudioDeviceInfo,
+  DesktopAutomationCapability,
+  PermissionScope,
   PermissionSnapshot,
   ProviderKeyStatus,
   RuntimeCapabilities,
   RuntimeStatus,
+  ToolSpecSummary,
 } from "../types/runtime.js";
 import type { AppRoute } from "../types/ui.js";
 
@@ -29,7 +38,10 @@ interface AppStoreState {
   runtime: RuntimeStatus | null;
   capabilities: RuntimeCapabilities | null;
   permissions: PermissionSnapshot | null;
+  desktopCapability: DesktopAutomationCapability | null;
+  tools: ToolSpecSummary[];
   providerKeys: ProviderKeyStatus[];
+  audioDevices: AudioDeviceInfo[];
   toasts: ToastItem[];
 
   setRoute: (route: AppRoute) => void;
@@ -39,6 +51,8 @@ interface AppStoreState {
   applyRuntimeHealthEvent: (status: RuntimeStatus) => void;
   refreshHostState: () => Promise<void>;
   restartSidecar: () => Promise<void>;
+  togglePermissionScope: (scope: PermissionScope, enabled: boolean) => Promise<void>;
+  openOsSettings: (scope: PermissionScope) => Promise<void>;
   saveKeychainSecret: (provider: string, secret: string) => Promise<void>;
   deleteKeychainSecret: (provider: string) => Promise<void>;
   activateEmergencyStop: (reason?: string) => Promise<void>;
@@ -54,7 +68,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   runtime: null,
   capabilities: null,
   permissions: null,
+  desktopCapability: null,
+  tools: [],
   providerKeys: [],
+  audioDevices: [],
   toasts: [],
 
   setRoute: (route) => set({ route }),
@@ -79,6 +96,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         runtime: null,
         capabilities: null,
         permissions: null,
+        desktopCapability: null,
+        tools: [],
         providerKeys: [],
       });
       return;
@@ -86,20 +105,30 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
     set({ runtimeLoading: true, runtimeError: null });
     try {
-      const [runtime, permissions, providerKeys] = await Promise.all([
-        fetchRuntimeStatus(),
-        fetchPermissionSnapshot(),
-        fetchProviderKeyStatuses(),
-      ]);
+      const [runtime, permissions, providerKeys, audioDevices, desktopCapability] =
+        await Promise.all([
+          fetchRuntimeStatus(),
+          fetchPermissionSnapshot(),
+          fetchProviderKeyStatuses(),
+          fetchAudioDevices().catch(() => []),
+          fetchDesktopAutomationCapability().catch(() => null),
+        ]);
       let capabilities: RuntimeCapabilities | null = null;
+      let tools: ToolSpecSummary[] = [];
       if (runtime?.running) {
-        capabilities = await fetchCapabilities().catch(() => null);
+        [capabilities, tools] = await Promise.all([
+          fetchCapabilities().catch(() => null),
+          fetchRegisteredTools().catch(() => []),
+        ]);
       }
       set({
         runtime,
         permissions,
+        desktopCapability,
         capabilities,
+        tools,
         providerKeys: providerKeys ?? [],
+        audioDevices,
         runtimeLoading: false,
       });
     } catch (err) {
@@ -115,8 +144,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set({ runtimeLoading: true, runtimeError: null });
     try {
       const runtime = await restartRuntimeSidecar();
-      const capabilities = runtime?.running ? await fetchCapabilities().catch(() => null) : null;
-      set({ runtime, capabilities, runtimeLoading: false });
+      const [capabilities, tools] = runtime?.running
+        ? await Promise.all([
+            fetchCapabilities().catch(() => null),
+            fetchRegisteredTools().catch(() => []),
+          ])
+        : [null, []];
+      set({ runtime, capabilities, tools, runtimeLoading: false });
       get().pushToast({
         title: "Runtime Sidecar Connected",
         description: runtime ? `Listening on 127.0.0.1:${runtime.port}` : undefined,
@@ -126,6 +160,28 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       const msg = err instanceof Error ? err.message : "Failed to restart Python sidecar.";
       set({ runtimeLoading: false, runtimeError: msg });
       get().pushToast({ title: "Sidecar Restart Failed", description: msg, tone: "error" });
+    }
+  },
+
+  togglePermissionScope: async (scope, enabled) => {
+    if (!get().inTauri) return;
+    try {
+      const permissions = await setPermissionEnabled(scope, enabled);
+      const capabilities = await fetchCapabilities().catch(() => get().capabilities);
+      set({ permissions, capabilities });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to update permission policy.";
+      get().pushToast({ title: "Permission Update Failed", description: msg, tone: "error" });
+    }
+  },
+
+  openOsSettings: async (scope) => {
+    if (!get().inTauri) return;
+    try {
+      await openOsPermissionSettings(scope);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to open OS settings.";
+      get().pushToast({ title: "Settings Unavailable", description: msg, tone: "error" });
     }
   },
 

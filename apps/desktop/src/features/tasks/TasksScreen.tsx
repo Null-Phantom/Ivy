@@ -1,5 +1,14 @@
-import { CheckSquare, RefreshCw } from "lucide-react";
-import { Button, EmptyState, StatusBadge } from "@ivy/ui";
+import { CheckSquare, RefreshCw, ShieldCheck } from "lucide-react";
+import {
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  EmptyState,
+  StatusBadge,
+} from "@ivy/ui";
 import { TaskStepper } from "../../components/TaskStepper.js";
 import { useAppStore } from "../../stores/useAppStore.js";
 import { useAssistantStore } from "../../stores/useAssistantStore.js";
@@ -7,7 +16,7 @@ import { useAssistantStore } from "../../stores/useAssistantStore.js";
 export function TasksScreen() {
   const { tasks, selectedTaskId, selectTask, resolveApproval, cancelTaskById, loadRuntimeTasks } =
     useAssistantStore();
-  const { inTauri, runtime, pushToast } = useAppStore();
+  const { inTauri, runtime, tools, pushToast } = useAppStore();
 
   const selected = tasks.find((t) => t.task.task_id === selectedTaskId) ?? tasks[0] ?? null;
 
@@ -142,6 +151,54 @@ export function TasksScreen() {
           />
         </div>
       )}
+
+      {inTauri && tools.length > 0 ? (
+        <Card>
+          <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+            <div>
+              <CardTitle className="flex items-center gap-2 text-sm">
+                <ShieldCheck className="h-4 w-4 text-[var(--ivy-accent)]" aria-hidden="true" />
+                Registered Automation Tools ({tools.length})
+              </CardTitle>
+              <CardDescription>
+                Platform-neutral desktop, Playwright browser, and jailed workspace interfaces. No
+                arbitrary shell execution is exposed.
+              </CardDescription>
+            </div>
+            <StatusBadge tone="good">Policy-Gated</StatusBadge>
+          </CardHeader>
+          <CardContent>
+            <div className="grid gap-2 md:grid-cols-2 lg:grid-cols-3">
+              {tools.map((tool) => (
+                <div
+                  key={tool.tool_name}
+                  className="rounded-xl border border-[var(--ivy-border)] bg-[var(--ivy-surface-elevated)] p-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate font-mono text-xs font-medium text-[var(--ivy-text-primary)]">
+                      {tool.tool_name}
+                    </span>
+                    <StatusBadge
+                      tone={
+                        tool.requires_approval
+                          ? "warn"
+                          : tool.risk_level === "read_only"
+                            ? "good"
+                            : "neutral"
+                      }
+                    >
+                      {tool.risk_level}
+                    </StatusBadge>
+                  </div>
+                  <p className="mt-1 line-clamp-2 text-[11px] text-[var(--ivy-text-secondary)]">
+                    {tool.verification_strategy}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      ) : null}
     </div>
   );
 }

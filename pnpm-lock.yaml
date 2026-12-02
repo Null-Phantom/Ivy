@@ -45,10 +45,10 @@ importers:
         specifier: workspace:*
         version: link:../../packages/ui
       '@react-three/drei':
-        specifier: 10.7.9
+        specifier: ^10
         version: 10.7.9(@react-three/fiber@9.8.2(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(three@0.187.0))(@types/react@19.3.3)(@types/three@0.187.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(three@0.187.0)
       '@react-three/fiber':
-        specifier: 9.8.2
+        specifier: ^9
         version: 9.8.2(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(three@0.187.0)
       '@tauri-apps/api':
         specifier: 2.13.0

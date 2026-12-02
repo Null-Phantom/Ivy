@@ -71,6 +71,14 @@ impl RuntimeHttpClient {
         format!("ws://127.0.0.1:{}/v1/tasks/{task_id}/events", self.port)
     }
 
+    pub fn ws_voice_events_url(&self) -> String {
+        format!("ws://127.0.0.1:{}/v1/voice/events", self.port)
+    }
+
+    pub fn ws_voice_audio_url(&self) -> String {
+        format!("ws://127.0.0.1:{}/v1/voice/audio", self.port)
+    }
+
     pub fn token(&self) -> &str {
         &self.token
     }
@@ -199,6 +207,29 @@ impl RuntimeHttpClient {
         self.decode_response(resp).await
     }
 
+    pub async fn list_tools(&self) -> Result<Value, RuntimeClientError> {
+        let resp = self
+            .http
+            .get(format!("{}/v1/tools", self.base_url))
+            .bearer_auth(&self.token)
+            .send()
+            .await
+            .map_err(|e| RuntimeClientError::Http(e.to_string()))?;
+        self.decode_response(resp).await
+    }
+
+    pub async fn execute_tool(&self, payload: &Value) -> Result<Value, RuntimeClientError> {
+        let resp = self
+            .http
+            .post(format!("{}/v1/tools/execute", self.base_url))
+            .bearer_auth(&self.token)
+            .json(payload)
+            .send()
+            .await
+            .map_err(|e| RuntimeClientError::Http(e.to_string()))?;
+        self.decode_response(resp).await
+    }
+
     pub async fn sync_permissions(&self, snapshot: &Value) -> Result<Value, RuntimeClientError> {
         let resp = self
             .http
@@ -242,6 +273,110 @@ impl RuntimeHttpClient {
         let resp = self
             .http
             .post(format!("{}/v1/emergency-stop/reset", self.base_url))
+            .bearer_auth(&self.token)
+            .send()
+            .await
+            .map_err(|e| RuntimeClientError::Http(e.to_string()))?;
+        self.decode_response(resp).await
+    }
+
+    pub async fn voice_session(&self) -> Result<Value, RuntimeClientError> {
+        let resp = self
+            .http
+            .get(format!("{}/v1/voice/session", self.base_url))
+            .bearer_auth(&self.token)
+            .send()
+            .await
+            .map_err(|e| RuntimeClientError::Http(e.to_string()))?;
+        self.decode_response(resp).await
+    }
+
+    pub async fn voice_metrics(&self) -> Result<Value, RuntimeClientError> {
+        let resp = self
+            .http
+            .get(format!("{}/v1/voice/metrics", self.base_url))
+            .bearer_auth(&self.token)
+            .send()
+            .await
+            .map_err(|e| RuntimeClientError::Http(e.to_string()))?;
+        self.decode_response(resp).await
+    }
+
+    pub async fn configure_voice(&self, payload: &Value) -> Result<Value, RuntimeClientError> {
+        let resp = self
+            .http
+            .post(format!("{}/v1/voice/configure", self.base_url))
+            .bearer_auth(&self.token)
+            .json(payload)
+            .send()
+            .await
+            .map_err(|e| RuntimeClientError::Http(e.to_string()))?;
+        self.decode_response(resp).await
+    }
+
+    pub async fn start_voice(&self, wake_listening: bool) -> Result<Value, RuntimeClientError> {
+        let resp = self
+            .http
+            .post(format!("{}/v1/voice/start", self.base_url))
+            .bearer_auth(&self.token)
+            .json(&serde_json::json!({ "wake_listening": wake_listening }))
+            .send()
+            .await
+            .map_err(|e| RuntimeClientError::Http(e.to_string()))?;
+        self.decode_response(resp).await
+    }
+
+    pub async fn stop_voice(&self) -> Result<Value, RuntimeClientError> {
+        let resp = self
+            .http
+            .post(format!("{}/v1/voice/stop", self.base_url))
+            .bearer_auth(&self.token)
+            .send()
+            .await
+            .map_err(|e| RuntimeClientError::Http(e.to_string()))?;
+        self.decode_response(resp).await
+    }
+
+    pub async fn mute_voice(&self, muted: bool) -> Result<Value, RuntimeClientError> {
+        let resp = self
+            .http
+            .post(format!("{}/v1/voice/mute", self.base_url))
+            .bearer_auth(&self.token)
+            .json(&serde_json::json!({ "muted": muted }))
+            .send()
+            .await
+            .map_err(|e| RuntimeClientError::Http(e.to_string()))?;
+        self.decode_response(resp).await
+    }
+
+    pub async fn interrupt_voice(&self, reason: &str) -> Result<Value, RuntimeClientError> {
+        let resp = self
+            .http
+            .post(format!("{}/v1/voice/interrupt", self.base_url))
+            .bearer_auth(&self.token)
+            .json(&serde_json::json!({ "reason": reason }))
+            .send()
+            .await
+            .map_err(|e| RuntimeClientError::Http(e.to_string()))?;
+        self.decode_response(resp).await
+    }
+
+    pub async fn voice_text_turn(&self, text: &str) -> Result<Value, RuntimeClientError> {
+        let resp = self
+            .http
+            .post(format!("{}/v1/voice/text-turn", self.base_url))
+            .bearer_auth(&self.token)
+            .json(&serde_json::json!({ "text": text }))
+            .send()
+            .await
+            .map_err(|e| RuntimeClientError::Http(e.to_string()))?;
+        self.decode_response(resp).await
+    }
+
+    pub async fn clear_voice_transcripts(&self) -> Result<Value, RuntimeClientError> {
+        let resp = self
+            .http
+            .post(format!("{}/v1/voice/transcripts/clear", self.base_url))
             .bearer_auth(&self.token)
             .send()
             .await

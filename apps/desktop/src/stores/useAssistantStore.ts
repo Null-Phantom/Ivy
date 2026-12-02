@@ -1,19 +1,40 @@
 import { create } from "zustand";
-import type { AppEventEnvelope, ApprovalRequest, LocaleCode, Task } from "@ivy/contracts";
+import type {
+  AppEventEnvelope,
+  ApprovalRequest,
+  LocaleCode,
+  Task,
+  VoiceMetrics,
+  VoiceSession,
+} from "@ivy/contracts";
 import { createPreviewConversations, createPreviewTasks } from "../services/previewDataService.js";
 import {
   cancelRuntimeTask,
+  configureVoiceSession,
   createRuntimeTask,
+  fetchVoiceMetrics,
+  fetchVoiceSession,
+  interruptVoice,
   isTauriHostAvailable,
   listRuntimeTasks,
+  setVoiceMuted,
+  startVoiceSession,
+  stopVoiceSession,
   submitRuntimeApproval,
 } from "../services/tauriBridge.js";
 import type {
   AssistantActivityState,
+  AvatarExpressionState,
+  AvatarRenderMetrics,
   ChatMessage,
   ConversationThread,
   TaskWorkspaceItem,
 } from "../types/ui.js";
+import {
+  createDeterministicTextCues,
+  type ActiveLipSyncTimeline,
+  type TimedVisemeCue,
+} from "../features/avatar/visemeMapper.js";
 
 function taskToWorkspaceItem(
   task: Task,
@@ -33,6 +54,12 @@ function taskToWorkspaceItem(
 
 interface AssistantStoreState {
   activityState: AssistantActivityState;
+  avatarExpression: AvatarExpressionState;
+  activeLipSync: ActiveLipSyncTimeline | null;
+  hardwarePlaybackRms: number;
+  avatarMetrics: AvatarRenderMetrics | null;
+  voiceSession: VoiceSession | null;
+  voiceMetrics: VoiceMetrics | null;
   liveTranscript: string;
   thinkingStage: string;
   volume: number;
@@ -45,8 +72,16 @@ interface AssistantStoreState {
 
   setActivityState: (next: AssistantActivityState) => void;
   setLiveTranscript: (text: string) => void;
+  setHardwarePlaybackRms: (level: number) => void;
+  setAvatarMetrics: (metrics: AvatarRenderMetrics) => void;
   setVolume: (vol: number) => void;
   toggleMute: () => void;
+  syncVoiceState: () => Promise<void>;
+  toggleMicCapture: (
+    inputDeviceId?: string | null,
+    outputDeviceId?: string | null,
+  ) => Promise<void>;
+  interruptSpeech: () => Promise<void>;
   startNewConversation: (locale: LocaleCode) => void;
   selectConversation: (id: string) => void;
   deleteConversation: (id: string) => void;
@@ -63,8 +98,30 @@ interface AssistantStoreState {
 const initialConversations = createPreviewConversations();
 const initialTasks = createPreviewTasks();
 
+function mapVoiceStateToActivity(state: VoiceSession["state"]): AssistantActivityState {
+  if (state === "listening" || state === "interrupted") return "listening";
+  if (state === "thinking") return "thinking";
+  if (state === "speaking") return "speaking";
+  return "idle";
+}
+
+let avatarExpressionTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearExpressionTimer(): void {
+  if (avatarExpressionTimer !== null) {
+    clearTimeout(avatarExpressionTimer);
+    avatarExpressionTimer = null;
+  }
+}
+
 export const useAssistantStore = create<AssistantStoreState>((set, get) => ({
   activityState: "idle",
+  avatarExpression: "idle",
+  activeLipSync: null,
+  hardwarePlaybackRms: 0,
+  avatarMetrics: null,
+  voiceSession: null,
+  voiceMetrics: null,
   liveTranscript: "",
   thinkingStage: "Analyzing request & checking permissions",
   volume: 82,
@@ -75,18 +132,123 @@ export const useAssistantStore = create<AssistantStoreState>((set, get) => ({
   tasks: initialTasks,
   selectedTaskId: initialTasks[0]?.task.task_id ?? "",
 
-  setActivityState: (next) =>
+  setActivityState: (next) => {
+    clearExpressionTimer();
+    const previewCues =
+      next === "speaking"
+        ? createDeterministicTextCues("Hello! I am ready to assist you naturally.")
+        : [];
     set({
       activityState: next,
+      avatarExpression: next,
+      activeLipSync:
+        next === "speaking"
+          ? {
+              turnId: "preview_speaking",
+              startedAtPerfMs: typeof performance !== "undefined" ? performance.now() : Date.now(),
+              accumulatedMs: previewCues[previewCues.length - 1]?.endMs ?? 0,
+              rmsLevel: 0.72,
+              isFinal: false,
+              cues: previewCues,
+            }
+          : null,
       liveTranscript:
         next === "listening"
           ? "Preview transcript: Ivy, open my morning workspace checklist..."
           : "",
-    }),
+    });
+  },
 
   setLiveTranscript: (text) => set({ liveTranscript: text }),
-  setVolume: (volume) => set({ volume: Math.max(0, Math.min(100, volume)), muted: volume === 0 }),
-  toggleMute: () => set((s) => ({ muted: !s.muted })),
+  setHardwarePlaybackRms: (level) => set({ hardwarePlaybackRms: level }),
+  setAvatarMetrics: (avatarMetrics) => set({ avatarMetrics }),
+  setVolume: (volume) => {
+    const clamped = Math.max(0, Math.min(100, volume));
+    set({ volume: clamped, muted: clamped === 0 });
+    if (isTauriHostAvailable()) {
+      void configureVoiceSession({ volume: clamped }).catch(() => {});
+    }
+  },
+  toggleMute: () => {
+    const nextMuted = !get().muted;
+    set({ muted: nextMuted });
+    if (isTauriHostAvailable()) {
+      void setVoiceMuted(nextMuted)
+        .then((session) => {
+          if (session) {
+            set({ voiceSession: session, activityState: mapVoiceStateToActivity(session.state) });
+          }
+        })
+        .catch(() => {});
+    }
+  },
+
+  syncVoiceState: async () => {
+    if (!isTauriHostAvailable()) return;
+    const [session, metrics] = await Promise.all([
+      fetchVoiceSession().catch(() => null),
+      fetchVoiceMetrics().catch(() => null),
+    ]);
+    if (session) {
+      set({
+        voiceSession: session,
+        activityState: mapVoiceStateToActivity(session.state),
+        muted: session.muted,
+        volume: session.volume,
+      });
+    }
+    if (metrics) {
+      set({ voiceMetrics: metrics });
+    }
+  },
+
+  toggleMicCapture: async (inputDeviceId, outputDeviceId) => {
+    const state = get();
+    if (!isTauriHostAvailable()) {
+      state.setActivityState(state.activityState === "listening" ? "idle" : "listening");
+      return;
+    }
+    const active = state.voiceSession?.active_mic_capture || state.activityState === "listening";
+    const session = active
+      ? await stopVoiceSession()
+      : await startVoiceSession({
+          wakeListening: false,
+          inputDeviceId: inputDeviceId ?? null,
+          outputDeviceId: outputDeviceId ?? null,
+        });
+    if (session) {
+      set({
+        voiceSession: session,
+        activityState: mapVoiceStateToActivity(session.state),
+        muted: session.muted,
+      });
+    }
+  },
+
+  interruptSpeech: async () => {
+    clearExpressionTimer();
+    set({
+      avatarExpression: "interrupted",
+      activeLipSync: null,
+      hardwarePlaybackRms: 0,
+      activityState: "listening",
+    });
+    avatarExpressionTimer = setTimeout(() => {
+      if (get().avatarExpression === "interrupted") {
+        set({ avatarExpression: get().muted ? "idle" : "listening" });
+      }
+    }, 280);
+    if (!isTauriHostAvailable()) {
+      return;
+    }
+    const session = await interruptVoice("User interrupted Ivy speech");
+    if (session) {
+      set({
+        voiceSession: session,
+        activityState: session.muted ? "idle" : "listening",
+      });
+    }
+  },
 
   startNewConversation: (locale) => {
     const id = `conv_${Date.now()}`;
@@ -168,6 +330,108 @@ export const useAssistantStore = create<AssistantStoreState>((set, get) => ({
             : item,
         ),
       }));
+    } else if (payload.event_type === "voice.session_updated") {
+      const prevActivity = get().activityState;
+      const session = payload.session;
+      const nextActivity = mapVoiceStateToActivity(session.state);
+      clearExpressionTimer();
+
+      let nextExpression: AvatarExpressionState = nextActivity;
+      let nextLipSync = get().activeLipSync;
+      let nextHwRms = get().hardwarePlaybackRms;
+
+      if (session.state === "interrupted") {
+        nextExpression = "interrupted";
+        nextLipSync = null;
+        nextHwRms = 0;
+        avatarExpressionTimer = setTimeout(() => {
+          if (get().avatarExpression === "interrupted") {
+            set({ avatarExpression: session.muted ? "idle" : "listening" });
+          }
+        }, 280);
+      } else if (
+        prevActivity === "speaking" &&
+        (session.state === "idle" || session.state === "wake_listening")
+      ) {
+        nextExpression = "completed";
+        avatarExpressionTimer = setTimeout(() => {
+          if (get().avatarExpression === "completed") {
+            set({ avatarExpression: "idle", activeLipSync: null });
+          }
+        }, 2200);
+      } else if (session.state !== "speaking") {
+        nextLipSync = null;
+      }
+
+      set({
+        voiceSession: session,
+        activityState: nextActivity,
+        avatarExpression: nextExpression,
+        activeLipSync: nextLipSync,
+        hardwarePlaybackRms: nextHwRms,
+        muted: session.muted,
+        volume: session.volume,
+      });
+    } else if (payload.event_type === "voice.lip_sync") {
+      const frame = payload.frame;
+      const nowPerf = typeof performance !== "undefined" ? performance.now() : Date.now();
+      const prev = get().activeLipSync;
+      const baseOffset = prev && prev.turnId === frame.turn_id ? prev.accumulatedMs : 0;
+      const newCues: TimedVisemeCue[] = frame.visemes.map((cue) => ({
+        startMs: baseOffset + cue.offset_ms,
+        endMs: baseOffset + cue.offset_ms + cue.duration_ms,
+        viseme: cue.viseme,
+        intensity: cue.intensity,
+      }));
+      const nextTimeline: ActiveLipSyncTimeline =
+        prev && prev.turnId === frame.turn_id
+          ? {
+              turnId: prev.turnId,
+              startedAtPerfMs: prev.startedAtPerfMs,
+              accumulatedMs: prev.accumulatedMs + frame.chunk_duration_ms,
+              rmsLevel: frame.rms_level,
+              isFinal: frame.is_final,
+              cues: [...prev.cues, ...newCues],
+            }
+          : {
+              turnId: frame.turn_id,
+              startedAtPerfMs: nowPerf,
+              accumulatedMs: frame.chunk_duration_ms,
+              rmsLevel: frame.rms_level,
+              isFinal: frame.is_final,
+              cues: newCues,
+            };
+      set({ activeLipSync: nextTimeline });
+    } else if (payload.event_type === "voice.metrics") {
+      set({ voiceMetrics: payload.metrics });
+    } else if (payload.event_type === "voice.transcript") {
+      const t = payload.transcript;
+      if (t.role === "user") {
+        set({ liveTranscript: t.text });
+      }
+      set((s): Partial<AssistantStoreState> => {
+        const targetId = s.activeConversationId;
+        if (!targetId) return {};
+        const nextMsg: ChatMessage = {
+          id: `${t.turn_id}_${t.role}`,
+          role: t.role === "user" ? "user" : "assistant",
+          content: t.text,
+          timestamp: t.timestamp,
+          locale: t.detected_locale,
+          isPreview: false,
+        };
+        return {
+          conversations: s.conversations.map((c) => {
+            if (c.id !== targetId) return c;
+            return {
+              ...c,
+              preview: t.text,
+              updatedAt: t.timestamp,
+              messages: [...c.messages, nextMsg],
+            };
+          }),
+        };
+      });
     }
   },
 

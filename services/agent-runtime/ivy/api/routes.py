@@ -6,6 +6,7 @@ import asyncio
 import sys
 import time
 from datetime import UTC, datetime
+from typing import Any
 from uuid import uuid4
 
 import structlog
@@ -18,6 +19,7 @@ from ivy_contracts import (
     DesktopPlatform,
     EmergencyStopSource,
     EmergencyStopTriggeredEvent,
+    ErrorCode,
     LocaleCode,
     PermissionEntry,
     PermissionGrantState,
@@ -31,8 +33,15 @@ from ivy_contracts import (
     Task,
     TaskUpdatedEvent,
     ToolCall,
+    ToolResult,
+    ToolSpecSummary,
+    VoiceGender,
+    VoiceMetrics,
+    VoiceProviderKind,
+    VoiceSession,
+    VoiceSessionUpdatedEvent,
 )
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ivy import __version__
 from ivy.core.errors import IvyRuntimeException
@@ -40,6 +49,8 @@ from ivy.orchestration.task_manager import TaskManager
 from ivy.policies.engine import PolicyDecision, PolicyEngine
 from ivy.providers.registry import ProviderRegistry
 from ivy.security.auth import AuthDep, authenticate_websocket
+from ivy.tools import ToolRegistry
+from ivy.voice.session_manager import VoiceSessionManager
 
 logger = structlog.get_logger(__name__)
 
@@ -82,6 +93,48 @@ class EmergencyStopStatusResponse(BaseModel):
 
 class SyncProviderCredentialsBody(BaseModel):
     credentials: dict[ProviderId, str | None]
+
+
+class VoiceConfigureBody(BaseModel):
+    locale: LocaleCode | None = None
+    voice_gender: VoiceGender | None = None
+    provider: VoiceProviderKind | None = None
+    wake_word_enabled: bool | None = None
+    wake_word_phrase: str | None = Field(default=None, min_length=1, max_length=64)
+    volume: int | None = Field(default=None, ge=0, le=100)
+    retain_transcripts: bool | None = None
+    input_device_id: str | None = None
+    output_device_id: str | None = None
+
+
+class VoiceStartBody(BaseModel):
+    wake_listening: bool = False
+
+
+class VoiceMuteBody(BaseModel):
+    muted: bool
+
+
+class VoiceInterruptBody(BaseModel):
+    reason: str = "User interrupted speech"
+
+
+class VoiceTextTurnBody(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+
+
+class ExecuteToolBody(BaseModel):
+    tool_name: str = Field(min_length=1, max_length=128)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    task_id: str | None = None
+    approval_granted: bool = False
+    idempotency_key: str | None = None
+    timeout_ms: int | None = Field(default=None, ge=100, le=300000)
+
+
+class ToolExecutionResponse(BaseModel):
+    tool_call: ToolCall
+    tool_result: ToolResult
 
 
 def _default_permission_snapshot(emergency_stop_active: bool) -> PermissionSnapshot:
@@ -151,17 +204,71 @@ async def runtime_info(request: Request) -> RuntimeInfoResponse:
 @router.get("/v1/capabilities", response_model=RuntimeCapabilities, dependencies=[AuthDep])
 async def get_capabilities(request: Request) -> RuntimeCapabilities:
     registry: ProviderRegistry = request.app.state.provider_registry
+    voice_manager: VoiceSessionManager = request.app.state.voice_manager
+    snapshot: PermissionSnapshot | None = request.app.state.permission_snapshot
+    emergency = bool(request.app.state.emergency_stop_active)
+    statuses = registry.statuses()
+    voice_ready = any(s.configured for s in statuses)
+    _ = voice_manager
+
+    browser_ready = not emergency
+    desktop_ready = False
+    if snapshot is not None:
+        browser_entry = next(
+            (e for e in snapshot.entries if e.scope == PermissionScope.BROWSER_AUTOMATION),
+            None,
+        )
+        browser_ready = (
+            not emergency
+            and browser_entry is not None
+            and browser_entry.user_enabled
+            and browser_entry.os_state == PermissionGrantState.GRANTED
+        )
+        desktop_ready = not emergency and any(
+            e.scope
+            in (
+                PermissionScope.ACCESSIBILITY,
+                PermissionScope.DESKTOP_AUTOMATION,
+                PermissionScope.APPLICATION_LAUNCH,
+            )
+            and e.user_enabled
+            and e.os_state == PermissionGrantState.GRANTED
+            for e in snapshot.entries
+        )
+
     return RuntimeCapabilities(
         schema_version=SCHEMA_VERSION,
-        phase="phase-2",
+        phase="phase-5",
         ai_planner_enabled=False,
-        voice_pipeline_enabled=False,
-        browser_automation_enabled=False,
-        desktop_automation_enabled=False,
+        voice_pipeline_enabled=voice_ready,
+        browser_automation_enabled=browser_ready,
+        desktop_automation_enabled=desktop_ready,
         supported_locales=list(LocaleCode),
-        providers=registry.statuses(),
+        providers=statuses,
         captured_at=datetime.now(UTC),
     )
+
+
+@router.get("/v1/tools", response_model=list[ToolSpecSummary], dependencies=[AuthDep])
+async def list_registered_tools(request: Request) -> list[ToolSpecSummary]:
+    tool_registry: ToolRegistry = request.app.state.tool_registry
+    return tool_registry.list_specs()
+
+
+@router.post("/v1/tools/execute", response_model=ToolExecutionResponse, dependencies=[AuthDep])
+async def execute_tool(body: ExecuteToolBody, request: Request) -> ToolExecutionResponse:
+    tool_registry: ToolRegistry = request.app.state.tool_registry
+    permissions = await get_permissions(request)
+    tool_call, tool_result = await tool_registry.execute(
+        tool_name=body.tool_name,
+        arguments=body.arguments,
+        permissions=permissions,
+        task_id=body.task_id,
+        approval_granted=body.approval_granted,
+        idempotency_key=body.idempotency_key,
+        timeout_ms=body.timeout_ms,
+    )
+    return ToolExecutionResponse(tool_call=tool_call, tool_result=tool_result)
 
 
 @router.get("/v1/permissions", response_model=PermissionSnapshot, dependencies=[AuthDep])
@@ -320,6 +427,10 @@ async def trigger_emergency_stop(
 ) -> EmergencyStopStatusResponse:
     request.app.state.emergency_stop_active = True
     manager: TaskManager = request.app.state.task_manager
+    voice_manager: VoiceSessionManager = request.app.state.voice_manager
+    tool_registry: ToolRegistry = request.app.state.tool_registry
+    await voice_manager.set_muted(True)
+    await tool_registry.emergency_stop()
     await manager.cancel_all(reason=body.reason)
     await request.app.state.event_bus.publish(
         EmergencyStopTriggeredEvent(
@@ -345,3 +456,152 @@ async def reset_emergency_stop(request: Request) -> EmergencyStopStatusResponse:
         emergency_stop_active=False,
         updated_at=datetime.now(UTC),
     )
+
+
+@router.get("/v1/voice/session", response_model=VoiceSession, dependencies=[AuthDep])
+async def get_voice_session(request: Request) -> VoiceSession:
+    vm: VoiceSessionManager = request.app.state.voice_manager
+    return vm.current_session()
+
+
+@router.get("/v1/voice/metrics", response_model=VoiceMetrics, dependencies=[AuthDep])
+async def get_voice_metrics(request: Request) -> VoiceMetrics:
+    vm: VoiceSessionManager = request.app.state.voice_manager
+    return vm.current_metrics()
+
+
+@router.post("/v1/voice/configure", response_model=VoiceSession, dependencies=[AuthDep])
+async def configure_voice(body: VoiceConfigureBody, request: Request) -> VoiceSession:
+    vm: VoiceSessionManager = request.app.state.voice_manager
+    return await vm.configure(
+        locale=body.locale,
+        voice_gender=body.voice_gender,
+        provider=body.provider,
+        wake_word_enabled=body.wake_word_enabled,
+        wake_word_phrase=body.wake_word_phrase,
+        volume=body.volume,
+        retain_transcripts=body.retain_transcripts,
+        input_device_id=body.input_device_id,
+        output_device_id=body.output_device_id,
+    )
+
+
+@router.post("/v1/voice/start", response_model=VoiceSession, dependencies=[AuthDep])
+async def start_voice(body: VoiceStartBody, request: Request) -> VoiceSession:
+    if bool(request.app.state.emergency_stop_active):
+        raise IvyRuntimeException(
+            ErrorCode.EMERGENCY_STOP,
+            "Emergency stop is active; microphone capture cannot be started.",
+            http_status=409,
+        )
+    vm: VoiceSessionManager = request.app.state.voice_manager
+    return await vm.start_session(wake_listening=body.wake_listening)
+
+
+@router.post("/v1/voice/stop", response_model=VoiceSession, dependencies=[AuthDep])
+async def stop_voice(request: Request) -> VoiceSession:
+    vm: VoiceSessionManager = request.app.state.voice_manager
+    return await vm.stop_session()
+
+
+@router.post("/v1/voice/mute", response_model=VoiceSession, dependencies=[AuthDep])
+async def mute_voice(body: VoiceMuteBody, request: Request) -> VoiceSession:
+    vm: VoiceSessionManager = request.app.state.voice_manager
+    return await vm.set_muted(body.muted)
+
+
+@router.post("/v1/voice/interrupt", response_model=VoiceSession, dependencies=[AuthDep])
+async def interrupt_voice(body: VoiceInterruptBody, request: Request) -> VoiceSession:
+    vm: VoiceSessionManager = request.app.state.voice_manager
+    return await vm.interrupt(reason=body.reason)
+
+
+@router.post("/v1/voice/text-turn", response_model=VoiceSession, dependencies=[AuthDep])
+async def voice_text_turn(body: VoiceTextTurnBody, request: Request) -> VoiceSession:
+    if bool(request.app.state.emergency_stop_active):
+        raise IvyRuntimeException(
+            ErrorCode.EMERGENCY_STOP,
+            "Emergency stop is active; voice turns are suspended.",
+            http_status=409,
+        )
+    vm: VoiceSessionManager = request.app.state.voice_manager
+    return await vm.submit_text_turn(body.text)
+
+
+@router.post("/v1/voice/transcripts/clear", dependencies=[AuthDep])
+async def clear_voice_transcripts(request: Request) -> dict[str, bool]:
+    vm: VoiceSessionManager = request.app.state.voice_manager
+    vm.clear_transcripts()
+    return {"cleared": True}
+
+
+@router.websocket("/v1/voice/events")
+async def stream_voice_events(websocket: WebSocket) -> None:
+    if not await authenticate_websocket(websocket):
+        return
+    await websocket.accept()
+    vm: VoiceSessionManager = websocket.app.state.voice_manager
+    event_bus = websocket.app.state.event_bus
+    queue = event_bus.subscribe()
+    try:
+        initial_env = AppEventEnvelope(
+            schema_version=SCHEMA_VERSION,
+            event_id=f"evt_{uuid4().hex}",
+            sequence=0,
+            correlation_id=vm.current_session().session_id,
+            emitted_at=datetime.now(UTC),
+            payload=VoiceSessionUpdatedEvent(
+                event_type="voice.session_updated", session=vm.current_session()
+            ),
+        )
+        await websocket.send_text(initial_env.model_dump_json())
+
+        while True:
+            try:
+                envelope = await asyncio.wait_for(queue.get(), timeout=20.0)
+                if envelope.payload.event_type.startswith("voice.") or (
+                    envelope.payload.event_type == "security.emergency_stop"
+                ):
+                    await websocket.send_text(envelope.model_dump_json())
+            except TimeoutError:
+                await websocket.send_json({"type": "heartbeat"})
+    except WebSocketDisconnect:
+        pass
+    finally:
+        event_bus.unsubscribe(queue)
+
+
+@router.websocket("/v1/voice/audio")
+async def voice_audio_stream(websocket: WebSocket) -> None:
+    if not await authenticate_websocket(websocket):
+        return
+    await websocket.accept()
+    vm: VoiceSessionManager = websocket.app.state.voice_manager
+    audio_q = vm.subscribe_audio_output()
+
+    async def forward_outbound() -> None:
+        while True:
+            chunk = await audio_q.get()
+            if chunk.is_final and not chunk.pcm16:
+                await websocket.send_json({"type": "audio_end"})
+            elif chunk.pcm16:
+                await websocket.send_bytes(chunk.pcm16)
+
+    outbound_task = asyncio.create_task(forward_outbound())
+    try:
+        while True:
+            msg = await websocket.receive()
+            if msg.get("type") == "websocket.disconnect":
+                break
+            raw_bytes = msg.get("bytes")
+            if isinstance(raw_bytes, bytes) and raw_bytes:
+                await vm.ingest_pcm16_frame(raw_bytes)
+            elif isinstance(msg.get("text"), str):
+                text_data = msg["text"]
+                if text_data == "interrupt":
+                    await vm.interrupt(reason="Audio socket interrupt")
+    except WebSocketDisconnect:
+        pass
+    finally:
+        outbound_task.cancel()
+        vm.unsubscribe_audio_output(audio_q)
